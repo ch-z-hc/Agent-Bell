@@ -103,6 +103,8 @@ async function main() {
         if (next[field] !== undefined && typeof next[field] !== "string") throw new Error(`${field} 必须是字符串`);
       }
       if (!path.isAbsolute(next.node) || !fs.existsSync(next.node) || !fs.statSync(next.node).isFile()) throw new Error("--node 必须是存在的 Node 可执行文件的绝对路径");
+      try { fs.accessSync(next.node, fs.constants.X_OK); }
+      catch { throw new Error("--node 指定的文件没有执行权限"); }
       return { target, dir: dirs[target], config: next, previousNode: existing[target].node };
     });
   } finally {

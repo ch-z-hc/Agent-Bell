@@ -202,6 +202,18 @@ test("legacy Codex command retains exact hook bytes; --node changes only our han
   assert.notEqual(groups[0].hooks[0].command, command);
 });
 
+test("a non-executable Node path fails before deployment", { skip: process.platform === "win32" }, () => {
+  const f = fixture("non-executable Node");
+  const nodePath = path.join(f.repo, "not-executable");
+  f.write(nodePath, "fixture");
+  fs.chmodSync(nodePath, 0o600);
+  const result = f.run(["--agent", "both", "--node", nodePath, "--non-interactive"], credentials);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /执行权限/);
+  assert.equal(fs.existsSync(f.codex), false);
+  assert.equal(fs.existsSync(f.pi), false);
+});
+
 test("bad configs and unknown options fail without deployment or credential disclosure", () => {
   const f = fixture("bad config");
   const file = path.join(f.repo, "wxpusher.json");

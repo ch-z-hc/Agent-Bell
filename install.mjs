@@ -15,7 +15,7 @@ const SCRIPT_NAME = "send-wxpusher-stop.mjs";
 const EXT_NAME = "codex-stop-wxpusher.ts";
 const argv = process.argv.slice(2);
 const flags = new Set(["--dry-run", "--test", "--non-interactive", "--help"]);
-const values = new Set(["--agent", "--host", "--proxy", "--node", "--config"]);
+const values = new Set(["--agent", "--host", "--proxy", "--node", "--config", "--channel"]);
 const options = {};
 
 function readJson(file, fallback = {}) {
@@ -42,8 +42,8 @@ async function main() {
     else throw new Error(`未知参数或缺少参数值：${arg}；用 --help 查看用法`);
   }
   if (options["--help"]) {
-    console.log("node install.mjs [--agent codex|pi|both] [--config file] [--host label] [--proxy url] [--node path] [--dry-run] [--test] [--non-interactive]");
-    console.log("无参数时交互配置；非交互的 SPT 可从 WXPUSHER_SPT 或 --config 读取。--test 会发送真实微信通知。");
+    console.log("node install.mjs [--agent codex|pi|both] [--channel wxpusher|feishu] [--config file] [--host label] [--proxy url] [--node path] [--dry-run] [--test] [--non-interactive]");
+    console.log("凭据可交互输入或从 --config 读取。飞书使用 FEISHU_WEBHOOK，WxPusher 使用 WXPUSHER_SPT。--test 会发送真实通知。");
     return;
   }
   const dry = Boolean(options["--dry-run"]);
@@ -72,31 +72,46 @@ async function main() {
     // Old Pi installations shared Codex's config. Copy, never delete that config.
     if (targets.includes("pi") && !fs.existsSync(path.join(PI_DIR, "wxpusher.json"))) {
       if (existing.codex) existing.pi = existing.codex;
-      else if (!source && !process.env.WXPUSHER_SPT) existing.pi = readJson(path.join(CODEX_DIR, "wxpusher.json"));
+      else if (!source && !process.env.WXPUSHER_SPT && !process.env.FEISHU_WEBHOOK) existing.pi = readJson(path.join(CODEX_DIR, "wxpusher.json"));
     }
-    let spt = process.env.WXPUSHER_SPT;
+    const channels = targets.map((target) => options["--channel"] ?? source?.channel ?? existing[target].channel ?? "wxpusher");
+    if (channels.some((channel) => !["wxpusher", "feishu"].includes(channel))) throw new Error("通知渠道必须是 wxpusher 或 feishu");
+    const credentials = { spt: process.env.WXPUSHER_SPT, feishu_webhook: process.env.FEISHU_WEBHOOK };
     let host = options["--host"];
     if (rl) {
-      const hasSpt = Boolean(spt || source?.spt || existing[targets[0]].spt);
-      process.stdout.write(`WxPusher SPT（输入隐藏${hasSpt ? "，回车沿用已有值" : ""}）：`);
-      muted = true;
-      try { spt = (await rl.question("")).trim() || spt; }
-      finally { muted = false; process.stdout.write("\n"); }
+      if (channels.every((channel) => channel === channels[0])) {
+        const feishu = channels[0] === "feishu";
+        const field = feishu ? "feishu_webhook" : "spt";
+        const hasValue = targets.every((target) => credentials[field] || source?.[field] || existing[target][field]);
+        process.stdout.write(`${feishu ? "飞书 Webhook" : "WxPusher SPT"}（输入隐藏${hasValue ? "，回车沿用已有值" : ""}）：`);
+        muted = true;
+        try { credentials[field] = (await rl.question("")).trim() || credentials[field]; }
+        finally { muted = false; process.stdout.write("\n"); }
+      }
       if (host === undefined) {
         const fallback = existing[targets[0]].host || source?.host || os.hostname();
         host = (await rl.question(`机器名 [${fallback}]：`)).trim() || fallback;
       }
     }
-    configs = targets.map((target) => {
+    configs = targets.map((target, index) => {
       const next = { ...existing[target], ...source };
       // Machine-specific settings survive updates from a repository config.
       for (const field of ["host", "proxy", "node"]) {
         const value = field === "host" ? host : options[`--${field}`];
         next[field] = value ?? existing[target][field] ?? source?.[field];
       }
-      if (spt !== undefined) next.spt = spt.trim();
-      if (typeof next.spt !== "string" || !next.spt.trim() || next.spt.trim() === "SPT_xxxx") throw new Error("请填写有效的 SPT：交互输入、设置 WXPUSHER_SPT，或使用 --config");
-      next.spt = next.spt.trim();
+      if (options["--channel"]) next.channel = options["--channel"];
+      if (channels[index] === "feishu") {
+        const url = credentials.feishu_webhook ?? next.feishu_webhook;
+        if (typeof url !== "string" || !/^https:\/\/open\.feishu\.cn\/open-apis\/bot\/v2\/hook\/[a-zA-Z0-9-]+$/.test(url.trim())) {
+          throw new Error("请填写有效的飞书自定义机器人 Webhook 地址");
+        }
+        next.feishu_webhook = url.trim();
+      } else {
+        const spt = credentials.spt ?? next.spt;
+        if (typeof spt !== "string" || !spt.trim() || spt.trim() === "SPT_xxxx") throw new Error("请填写有效的 SPT：交互输入、设置 WXPUSHER_SPT，或使用 --config");
+        next.spt = spt.trim();
+      }
       next.host = next.host || os.hostname();
       next.node = next.node || process.execPath;
       for (const field of ["host", "proxy", "node"]) {
@@ -162,7 +177,7 @@ async function main() {
   let test = Boolean(options["--test"]);
   if (interactive && !test) {
     const prompt = createInterface({ input: process.stdin, output: process.stdout });
-    try { test = /^(y|yes)$/i.test((await prompt.question("现在发送真实微信测试通知？[y/N]：")).trim()); }
+    try { test = /^(y|yes)$/i.test((await prompt.question("现在发送真实测试通知？[y/N]：")).trim()); }
     finally { prompt.close(); }
   }
   if (test) {

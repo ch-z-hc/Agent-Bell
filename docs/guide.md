@@ -6,15 +6,22 @@
 
 需要 Node.js 18+，以及支持 `Stop` hook 的 Codex 或支持 `agent_settled` 的 Pi。只用其中一个即可。
 
-先按 [WxPusher 的 SPT 指南](https://wxpusher.zjiecode.com/docs/spt.html) 扫码获取自己的推送令牌。本项目使用极简推送，不需要 appToken 或 UID。
+下载项目：
 
 ```sh
 git clone https://github.com/ch-z-hc/Agent-Bell.git
 cd Agent-Bell
-node install.mjs
 ```
 
-按提示选择 `codex`、`pi` 或 `both`，输入 SPT 和机器名。SPT 不会回显；已有值可以按回车保留。安装结束时可以选择发送测试通知，默认不发送。
+**飞书**：在桌面端打开用于接收摘要的群，选择「设置 → 群机器人 → 添加机器人 → 自定义机器人」。复制 Webhook 地址，安全设置可选关键词 `Agent-Bell`，每条飞书通知都会带上它。运行：
+
+```sh
+node install.mjs --channel feishu
+```
+
+**WxPusher**：按 [SPT 指南](https://wxpusher.zjiecode.com/docs/spt.html) 扫码取得推送令牌，然后运行 `node install.mjs --channel wxpusher`。
+
+按提示选择安装目标，粘贴对应的凭据并填写机器名。凭据输入时不回显，回车可沿用已有值。安装结束时可选择发送测试通知，默认不发送。
 
 安装后还有一步：
 
@@ -68,7 +75,9 @@ node install.mjs
 
 ### 测试通知也收不到
 
-检查 SPT 和到 `wxpusher.zjiecode.com` 的网络连接。测试命令失败会返回非零退出码；如果接口请求成功但接收端没有提醒，检查 WxPusher 的消息列表和 [接收端通知设置](https://wxpusher.zjiecode.com/docs/open-app-note/)。
+飞书请检查 Webhook 是否属于目标群、安全设置的关键词是否为 `Agent-Bell`，以及群通知是否开启。
+
+WxPusher 请检查 SPT 和到 `wxpusher.zjiecode.com` 的网络连接。测试命令失败会返回非零退出码；如果接口请求成功但接收端没有提醒，检查 WxPusher 的消息列表和 [接收端通知设置](https://wxpusher.zjiecode.com/docs/open-app-note/)。
 
 ### 测试正常，回合结束却没有通知
 
@@ -80,9 +89,9 @@ Codex 在 `/hooks` 中检查 hook 是否已信任、是否启用；Pi 确认扩�
 
 ## 数据与凭据
 
-消息正文会发送给 WxPusher。生成摘要时，本轮用户请求和最后一条回复还会发送给所选模型端点；涉及敏感内容的会话，安装前应考虑这两处数据传输。
+消息正文会发送到所选的飞书群或 WxPusher。生成摘要时，本轮用户请求和最后一条回复还会发送给所选模型端点；涉及敏感内容的会话，安装前应考虑这两处数据传输。
 
-SPT 是推送凭据，不要提交到仓库、贴进日志或截图。仓库根目录的 `wxpusher.json` 已被 Git 忽略；使用自定义配置文件时，需自行避免将它提交。
+Webhook 地址和 SPT 都是推送凭据，不要提交到仓库、贴进日志或截图。仓库根目录的 `wxpusher.json` 已被 Git 忽略；使用自定义配置文件时，需自行避免将它提交。
 
 ## 开发
 

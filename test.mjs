@@ -65,12 +65,13 @@ globalThis.fetch = async (url, options) => {
   if (process.env.WX_TEST_FAIL) throw new Error("SPT_do_not_print");
   if (url.endsWith("/chat/completions") && process.env.WX_TEST_DIRECT_FAIL && !process.env.WXPUSHER_SUMMARIZE_ONLY) throw new Error("synthetic direct failure");
   if (url.endsWith("/chat/completions")) return { ok: true, json: async () => ({ choices: [{ message: { content: "模拟任务摘要" } }] }) };
+  if (url === "https://open.feishu.cn/open-apis/bot/v2/hook/offline-fixture") return { ok: true, json: async () => ({code: process.env.WX_TEST_REJECT ? 19024 : 0}) };
   if (url !== "https://wxpusher.zjiecode.com/api/send/message/simple-push") throw new Error("unexpected endpoint");
   return { ok: true, json: async () => ({code: 1000}) };
 };
 `);
   const env = { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` };
-  for (const key of ["CODEX_HOME", "PI_CODING_AGENT_DIR", "WXPUSHER_SPT", "WXPUSHER_SYNC", "WXPUSHER_SUMMARIZE_ONLY", "CODEX_STOP_WXPUSHER_DRY_RUN", "WXPUSHER_AGENT"]) delete env[key];
+  for (const key of ["CODEX_HOME", "PI_CODING_AGENT_DIR", "FEISHU_WEBHOOK", "WXPUSHER_SPT", "WXPUSHER_SYNC", "WXPUSHER_SUMMARIZE_ONLY", "CODEX_STOP_WXPUSHER_DRY_RUN", "WXPUSHER_AGENT"]) delete env[key];
   function run(args = [], extraEnv = {}, input = "", script = path.join(repo, "install.mjs")) {
     return spawnSync(process.execPath, [script, ...args], { env: { ...env, ...extraEnv }, input, encoding: "utf8", timeout: 10_000, windowsHide: true });
   }
@@ -112,7 +113,34 @@ test("Pi-only setup and explicit test do not require Codex or a model call", () 
   succeeds(f.run(["--agent", "pi", "--test", "--non-interactive"], credentials));
   assert.equal(fs.existsSync(f.codex), false);
   assert.equal(f.requests().length, 1);
-  assert.match(f.requests()[0].body.content, /Pi.*\nWxPusher 测试通知/s);
+  assert.match(f.requests()[0].body.content, /Pi.*\nAgent-Bell 测试通知/s);
+});
+
+test("Feishu installs without an SPT, delivers text and reports a rejected keyword", () => {
+  const url = "https://open.feishu.cn/open-apis/bot/v2/hook/offline-fixture";
+  const f = fixture("feishu", [url, "desktop", "n"]);
+  const installed = f.run(["--agent", "both", "--channel", "feishu"]);
+  succeeds(installed);
+  assert.ok(!installed.stdout.includes(url));
+  for (const [dir, agent] of [[f.codex, "Codex"], [f.pi, "Pi"]]) {
+    const sender = path.join(dir, "send-wxpusher-stop.mjs");
+    const payload = JSON.stringify({last_assistant_message: "模拟任务摘要"});
+    succeeds(f.run(["--agent", agent], {WXPUSHER_SYNC: "1"}, payload, sender));
+    const request = f.requests().at(-1);
+    assert.equal(request.url, url);
+    assert.equal(request.body.msg_type, "text");
+    assert.ok(request.body.content.text.startsWith(`[Agent-Bell] [desktop · ${agent}]\n模拟任务摘要`));
+    const failure = f.run(["--test"], {WX_TEST_REJECT: "1"}, "", sender);
+    assert.equal(failure.status, 1);
+    assert.ok(!failure.stderr.includes(url));
+  }
+  succeeds(f.run(["--agent", "both", "--non-interactive"]));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.codex, "wxpusher.json"))).channel, "feishu");
+  const bad = f.run(["--agent", "both", "--non-interactive"], {FEISHU_WEBHOOK: "invalid-secret"});
+  assert.equal(bad.status, 1);
+  assert.doesNotMatch(bad.stderr, /invalid-secret/);
+  succeeds(f.run(["--agent", "pi", "--channel", "wxpusher", "--non-interactive", "--test"], credentials));
+  assert.equal(f.requests().at(-1).body.spt, credentials.WXPUSHER_SPT);
 });
 
 test("the registered hook command executes through the platform shell with spaces and quotes", () => {

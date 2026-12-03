@@ -1,4 +1,4 @@
-// WxPusher stop notification for Codex (Stop hook) and Pi (agent_settled extension).
+// Agent-Bell stop notification for Codex (Stop hook) and Pi (agent_settled extension).
 // Deployed by install.mjs; edit the source copy in the agent-wxpusher repository.
 import fs from "node:fs";
 import os from "node:os";
@@ -311,24 +311,31 @@ function messageOf(recap, host, agent) {
 async function push(input, agent) {
   if (!shouldNotify(input, agent)) return;
   const config = JSON.parse(fs.readFileSync(CONFIG, "utf8"));
-  if (!config.spt) throw new Error("未配置 WxPusher SPT");
+  const channel = config.channel ?? "wxpusher";
+  const feishu = channel === "feishu";
+  if (feishu) {
+    if (!config.feishu_webhook?.startsWith("https://open.feishu.cn/open-apis/bot/v2/hook/")) throw new Error("飞书 Webhook 无效");
+  } else if (channel !== "wxpusher" || !config.spt) throw new Error("通知渠道配置无效");
   const host = hostOf(config);
   const recap = (await summarize(config, input)) || fallbackRecap(input, agent);
   const { content, summary } = messageOf(recap, host, agent);
-  const response = await fetch(PUSH_URL, {
+  const response = await fetch(feishu ? config.feishu_webhook : PUSH_URL, {
+    redirect: "error",
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ spt: config.spt, content, summary, contentType: 1 }),
+    body: JSON.stringify(feishu
+      ? { msg_type: "text", content: { text: `[Agent-Bell] ${content}` } }
+      : { spt: config.spt, content, summary, contentType: 1 }),
     signal: AbortSignal.timeout(PUSH_TIMEOUT),
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok || result.code !== 1000) throw new Error(result.msg ?? `WxPusher HTTP ${response.status}`);
+  if (!response.ok || result.code !== (feishu ? 0 : 1000)) throw new Error(`通知发送失败（HTTP ${response.status}）`);
 }
 
 async function main() {
   const agent = agentOf();
   if (process.argv.includes("--test")) {
-    await push({ title: "WxPusher 测试通知" }, agent);
+    await push({ title: "Agent-Bell 测试通知" }, agent);
     console.log(`[wxpusher] ${agent} 测试通知已发送`);
     return;
   }
@@ -385,7 +392,7 @@ try {
   // Notifications must never block a completed agent turn.
   if (!hookMode || process.env.WXPUSHER_SYNC === "1") {
     // Do not print parser errors or upstream responses that may echo secrets.
-    console.error("[wxpusher] 推送失败，请检查配置、SPT 和网络连接");
+    console.error("[wxpusher] 推送失败，请检查通知渠道、凭据和网络连接");
     process.exitCode = 1;
   }
 } finally {

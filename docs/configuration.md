@@ -1,10 +1,12 @@
 # 配置说明
 
-普通安装只需要 SPT。以下选项用于自动化安装、调整部署位置或配置摘要。
+飞书需要群自定义机器人的 Webhook 地址，WxPusher 需要 SPT。以下选项用于自动化安装、调整部署位置或配置摘要。
 
 ## 非交互安装
 
-将凭据放入本地配置文件，例如仓库根目录的 `wxpusher.json`：
+飞书可在本地配置中设置 `"channel": "feishu"` 和 `feishu_webhook`，也可指定 `--channel feishu` 并从环境变量 `FEISHU_WEBHOOK` 读取地址。安装器会把所选渠道和凭据保存到目标 agent 的私有配置中。飞书安全设置支持关键词 `Agent-Bell`，当前发送器不生成签名。
+
+WxPusher 将凭据放入本地配置文件，例如仓库根目录的 `wxpusher.json`：
 
 ```json
 {
@@ -37,12 +39,13 @@ SPT 的取值顺序是：本次交互输入 → `WXPUSHER_SPT` → `--config` �
 
 | 参数 | 作用 |
 | --- | --- |
+| `--channel wxpusher\|feishu` | 选择通知渠道；首次安装默认 WxPusher，更新时可沿用已保存的渠道 |
 | `--agent codex\|pi\|both` | 选择目标；未指定时按现有目录检测，交互模式可重新选择 |
 | `--host <名称>` | 通知中显示的机器名，默认使用已有值或系统主机名 |
 | `--config <文件>` | 读取本地 JSON 配置文件 |
-| `--proxy <URL>` | 摘要请求使用的代理，不为 WxPusher 推送请求设置代理 |
+| `--proxy <URL>` | 摘要请求使用的代理，不为通知推送请求设置代理 |
 | `--node <路径>` | Node 可执行文件的绝对路径，默认沿用已有值或当前解释器 |
-| `--non-interactive` | 不询问输入，缺少 SPT 时退出 |
+| `--non-interactive` | 不询问输入，缺少所选渠道的凭据时退出 |
 | `--dry-run` | 只显示将修改的文件，不写文件、不发消息 |
 | `--test` | 安装后为每个选定 agent 发送一条真实测试通知 |
 | `--help` | 显示用法 |

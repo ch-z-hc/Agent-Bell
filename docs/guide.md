@@ -16,10 +16,8 @@ cd Agent-Bell
 **飞书**：在桌面端打开用于接收摘要的群，选择「设置 → 群机器人 → 添加机器人 → 自定义机器人」。复制 Webhook 地址，如启用关键词校验，请把各发送端的机器名分别添加为关键词。运行：
 
 ```sh
-node install.mjs --channel feishu
+node install.mjs
 ```
-
-**WxPusher**：按 [SPT 指南](https://wxpusher.zjiecode.com/docs/spt.html) 扫码取得推送令牌，然后运行 `node install.mjs --channel wxpusher`。
 
 按提示选择安装目标，粘贴对应的凭据并填写机器名。凭据输入时不回显，回车可沿用已有值。安装结束时可选择发送测试通知，默认不发送。
 
@@ -48,7 +46,7 @@ Pi 将 `codex` 换成 `pi`。选 `both` 会分别发送两条。
 
 ## 配置
 
-配置保存在 `~/.codex/wxpusher.json` 或 `~/.pi/agent/wxpusher.json`。每个 agent 使用自己目录下的发送脚本，安装器不修改模型或 API 配置。
+配置保存在 `~/.codex/agent-bell.json` 或 `~/.pi/agent/agent-bell.json`。每个 agent 使用自己目录下的发送脚本，安装器不修改模型或 API 配置。
 
 机器名和摘要代理可以通过参数设置：
 
@@ -77,8 +75,6 @@ node install.mjs
 
 飞书请检查 Webhook 是否属于目标群、关键词列表是否包含当前发送端的机器名，以及群通知是否开启。
 
-WxPusher 请检查 SPT 和到 `wxpusher.zjiecode.com` 的网络连接。测试命令失败会返回非零退出码；如果接口请求成功但接收端没有提醒，检查 WxPusher 的消息列表和 [接收端通知设置](https://wxpusher.zjiecode.com/docs/open-app-note/)。
-
 ### 测试正常，回合结束却没有通知
 
 Codex 在 `/hooks` 中检查 hook 是否已信任、是否启用；Pi 确认扩展已经重载，且当前版本支持 `agent_settled`。测试发送成功不代表 hook 或扩展已加载。
@@ -89,9 +85,9 @@ Codex 在 `/hooks` 中检查 hook 是否已信任、是否启用；Pi 确认扩�
 
 ## 数据与凭据
 
-消息正文会发送到所选的飞书群或 WxPusher。生成摘要时，本轮用户请求和最后一条回复还会发送给所选模型端点；涉及敏感内容的会话，安装前应考虑这两处数据传输。
+消息正文会发送到配置的飞书群。生成摘要时，本轮用户请求和最后一条回复还会发送给所选模型端点；涉及敏感内容的会话，安装前应考虑这两处数据传输。
 
-Webhook 地址和 SPT 都是推送凭据，不要提交到仓库、贴进日志或截图。仓库根目录的 `wxpusher.json` 已被 Git 忽略；使用自定义配置文件时，需自行避免将它提交。
+Webhook 地址是推送凭据，不要提交到仓库、贴进日志或截图。仓库根目录的 `agent-bell.json` 已被 Git 忽略；使用自定义配置文件时，需自行避免将它提交。
 
 ## 开发
 
@@ -99,10 +95,10 @@ Webhook 地址和 SPT 都是推送凭据，不要提交到仓库、贴进日志�
 
 ```sh
 node --check install.mjs
-node --check send-wxpusher-stop.mjs
+node --check send-agent-bell.mjs
 node --test test.mjs
 ```
 
 完整测试使用 Node 24+。测试在临时目录中安装，用模拟 HTTP 请求验证通知，不发送真实消息，也不改现有部署。
 
-提交问题或改动时，请附上 agent 与 Node 版本、复现命令和测试结果，不要附真实 SPT 或 API key。
+提交问题或改动时，请附上 agent 与 Node 版本、复现命令和测试结果，不要附真实 Webhook 或 API key。

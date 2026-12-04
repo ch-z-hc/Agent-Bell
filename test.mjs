@@ -8,10 +8,10 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "wxpusher-test-"));
+const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "agent-bell-test-"));
 process.on("exit", () => {
   // Only remove the exact temporary directory created by this test process.
-  if (path.dirname(fs.realpathSync(sandbox)) === fs.realpathSync(os.tmpdir()) && path.basename(sandbox).startsWith("wxpusher-test-")) fs.rmSync(sandbox, { recursive: true });
+  if (path.dirname(fs.realpathSync(sandbox)) === fs.realpathSync(os.tmpdir()) && path.basename(sandbox).startsWith("agent-bell-test-")) fs.rmSync(sandbox, { recursive: true });
 });
 
 function fixture(name, interactiveAnswers) {
@@ -22,7 +22,7 @@ function fixture(name, interactiveAnswers) {
   const pi = path.join(home, ".pi", "agent");
   fs.mkdirSync(repo, { recursive: true });
   fs.mkdirSync(path.join(home, "tmp"), { recursive: true });
-  for (const file of ["install.mjs", "send-wxpusher-stop.mjs", "codex-stop-wxpusher.ts"]) fs.copyFileSync(path.join(HERE, file), path.join(repo, file));
+  for (const file of ["install.mjs", "send-agent-bell.mjs", "agent-bell.ts"]) fs.copyFileSync(path.join(HERE, file), path.join(repo, file));
   const log = path.join(root, "requests.jsonl");
   const preload = path.join(root, "preload.mjs");
   fs.writeFileSync(preload, `
@@ -54,24 +54,23 @@ childProcess.spawn = (bin, args, options) => {
     const file = args[index + 1];
     const dir = file.slice(0, Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\\\")));
     fs.appendFileSync(${JSON.stringify(path.join(root, "job-modes.jsonl"))}, JSON.stringify({fileMode: fs.statSync(file).mode & 0o777, dirMode: fs.statSync(dir).mode & 0o777}) + "\\n");
-    if (process.env.WX_TEST_SPAWN_FAIL) throw new Error("synthetic spawn failure");
+    if (process.env.BELL_TEST_SPAWN_FAIL) throw new Error("synthetic spawn failure");
   }
   return originalSpawn(bin, args, options);
 };
 syncBuiltinESMExports();
 globalThis.fetch = async (url, options) => {
   const body = JSON.parse(options.body);
-  fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({url, body, proxy: Boolean(process.env.WXPUSHER_SUMMARIZE_ONLY)}) + "\\n");
-  if (process.env.WX_TEST_FAIL) throw new Error("SPT_do_not_print");
-  if (url.endsWith("/chat/completions") && process.env.WX_TEST_DIRECT_FAIL && !process.env.WXPUSHER_SUMMARIZE_ONLY) throw new Error("synthetic direct failure");
+  fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({url, body, proxy: Boolean(process.env.AGENT_BELL_SUMMARIZE_ONLY)}) + "\\n");
+  if (process.env.BELL_TEST_FAIL) throw new Error("secret_do_not_print");
+  if (url.endsWith("/chat/completions") && process.env.BELL_TEST_DIRECT_FAIL && !process.env.AGENT_BELL_SUMMARIZE_ONLY) throw new Error("synthetic direct failure");
   if (url.endsWith("/chat/completions")) return { ok: true, json: async () => ({ choices: [{ message: { content: "模拟任务摘要" } }] }) };
-  if (url === "https://open.feishu.cn/open-apis/bot/v2/hook/offline-fixture") return { ok: true, json: async () => ({code: process.env.WX_TEST_REJECT ? 19024 : 0}) };
-  if (url !== "https://wxpusher.zjiecode.com/api/send/message/simple-push") throw new Error("unexpected endpoint");
-  return { ok: true, json: async () => ({code: 1000}) };
+  if (url === "https://open.feishu.cn/open-apis/bot/v2/hook/offline-fixture") return { ok: true, json: async () => ({code: process.env.BELL_TEST_REJECT ? 19024 : 0}) };
+  throw new Error("unexpected endpoint");
 };
 `);
   const env = { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` };
-  for (const key of ["CODEX_HOME", "PI_CODING_AGENT_DIR", "FEISHU_WEBHOOK", "WXPUSHER_SPT", "WXPUSHER_SYNC", "WXPUSHER_SUMMARIZE_ONLY", "CODEX_STOP_WXPUSHER_DRY_RUN", "WXPUSHER_AGENT"]) delete env[key];
+  for (const key of ["CODEX_HOME", "PI_CODING_AGENT_DIR", "FEISHU_WEBHOOK", "WXPUSHER_SYNC", "WXPUSHER_AGENT", "CODEX_STOP_WXPUSHER_DRY_RUN", "AGENT_BELL_SYNC", "AGENT_BELL_SUMMARIZE_ONLY", "AGENT_BELL_DRY_RUN", "AGENT_BELL_AGENT"]) delete env[key];
   function run(args = [], extraEnv = {}, input = "", script = path.join(repo, "install.mjs")) {
     return spawnSync(process.execPath, [script, ...args], { env: { ...env, ...extraEnv }, input, encoding: "utf8", timeout: 10_000, windowsHide: true });
   }
@@ -84,7 +83,8 @@ globalThis.fetch = async (url, options) => {
   return { repo, home, codex, pi, env, run, write, requests, jobModes };
 }
 
-const credentials = { WXPUSHER_SPT: "SPT_offline_fixture" };
+const webhook = "https://open.feishu.cn/open-apis/bot/v2/hook/offline-fixture";
+const credentials = { FEISHU_WEBHOOK: webhook };
 function succeeds(result) { assert.equal(result.status, 0, result.stderr || result.error?.message); }
 
 test("both targets install independently and repeat without rewriting hooks", () => {
@@ -92,10 +92,10 @@ test("both targets install independently and repeat without rewriting hooks", ()
   const args = ["--agent", "both", "--host", "laptop", "--non-interactive"];
   succeeds(f.run(args, credentials));
   for (const dir of [f.codex, f.pi]) {
-    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "wxpusher.json"))).host, "laptop");
-    assert.equal(fs.readFileSync(path.join(dir, "send-wxpusher-stop.mjs"), "utf8"), fs.readFileSync(path.join(HERE, "send-wxpusher-stop.mjs"), "utf8"));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "agent-bell.json"))).host, "laptop");
+    assert.equal(fs.readFileSync(path.join(dir, "send-agent-bell.mjs"), "utf8"), fs.readFileSync(path.join(HERE, "send-agent-bell.mjs"), "utf8"));
   }
-  assert.ok(fs.existsSync(path.join(f.pi, "extensions", "codex-stop-wxpusher.ts")));
+  assert.ok(fs.existsSync(path.join(f.pi, "extensions", "agent-bell.ts")));
   const hooksPath = path.join(f.codex, "hooks.json");
   const bytes = fs.readFileSync(hooksPath, "utf8");
   const mtime = fs.statSync(hooksPath).mtimeMs;
@@ -113,19 +113,19 @@ test("Pi-only setup and explicit test do not require Codex or a model call", () 
   succeeds(f.run(["--agent", "pi", "--test", "--non-interactive"], credentials));
   assert.equal(fs.existsSync(f.codex), false);
   assert.equal(f.requests().length, 1);
-  assert.match(f.requests()[0].body.content, /Pi.*\nAgent-Bell 测试通知/s);
+  assert.match(f.requests()[0].body.content.text, /Pi.*\nAgent-Bell 测试通知/s);
 });
 
-test("Feishu installs without an SPT, delivers text and reports a rejected keyword", () => {
+test("Feishu installs interactively, delivers text and reports a rejected keyword", () => {
   const url = "https://open.feishu.cn/open-apis/bot/v2/hook/offline-fixture";
   const f = fixture("feishu", [url, "desktop", "n"]);
   const installed = f.run(["--agent", "both", "--channel", "feishu"]);
   succeeds(installed);
   assert.ok(!installed.stdout.includes(url));
   for (const [dir, agent] of [[f.codex, "Codex"], [f.pi, "Pi"]]) {
-    const sender = path.join(dir, "send-wxpusher-stop.mjs");
+    const sender = path.join(dir, "send-agent-bell.mjs");
     const payload = JSON.stringify({last_assistant_message: "模拟任务摘要"});
-    succeeds(f.run(["--agent", agent], {WXPUSHER_SYNC: "1"}, payload, sender));
+    succeeds(f.run(["--agent", agent], {AGENT_BELL_SYNC: "1"}, payload, sender));
     const request = f.requests().at(-1);
     assert.equal(request.url, url);
     assert.equal(request.body.msg_type, "text");
@@ -134,24 +134,23 @@ test("Feishu installs without an SPT, delivers text and reports a rejected keywo
     } else {
       assert.ok(request.body.content.text.startsWith("[Agent-Bell] [desktop · Pi]\n模拟任务摘要"));
     }
-    const failure = f.run(["--test"], {WX_TEST_REJECT: "1"}, "", sender);
+    const failure = f.run(["--test"], {BELL_TEST_REJECT: "1"}, "", sender);
     assert.equal(failure.status, 1);
     assert.ok(!failure.stderr.includes(url));
   }
   succeeds(f.run(["--agent", "both", "--non-interactive"]));
-  assert.equal(JSON.parse(fs.readFileSync(path.join(f.codex, "wxpusher.json"))).channel, "feishu");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.codex, "agent-bell.json"))).feishu_webhook, url);
   const bad = f.run(["--agent", "both", "--non-interactive"], {FEISHU_WEBHOOK: "invalid-secret"});
   assert.equal(bad.status, 1);
   assert.doesNotMatch(bad.stderr, /invalid-secret/);
-  succeeds(f.run(["--agent", "pi", "--channel", "wxpusher", "--non-interactive", "--test"], credentials));
-  assert.equal(f.requests().at(-1).body.spt, credentials.WXPUSHER_SPT);
+  assert.equal(f.run(["--agent", "pi", "--channel", "wxpusher", "--non-interactive"]).status, 1);
 });
 
 test("the registered hook command executes through the platform shell with spaces and quotes", () => {
   const f = fixture("shell 'quoted' path");
   succeeds(f.run(["--agent", "codex", "--non-interactive"], credentials));
   const command = JSON.parse(fs.readFileSync(path.join(f.codex, "hooks.json"))).hooks.Stop[0].hooks[0].command;
-  const result = spawnSync(command, { shell: true, env: { ...f.env, WXPUSHER_SYNC: "1" }, input: JSON.stringify({ last_assistant_message: "shell 通知" }), encoding: "utf8", timeout: 10_000, windowsHide: true });
+  const result = spawnSync(command, { shell: true, env: { ...f.env, AGENT_BELL_SYNC: "1" }, input: JSON.stringify({ last_assistant_message: "shell 通知" }), encoding: "utf8", timeout: 10_000, windowsHide: true });
   succeeds(result);
   assert.deepEqual(JSON.parse(result.stdout), {});
   assert.equal(f.requests().length, 1);
@@ -159,9 +158,9 @@ test("the registered hook command executes through the platform shell with space
 
 test("Pi setup with explicit credentials ignores unrelated broken Codex config", () => {
   const f = fixture("pi independence");
-  f.write(path.join(f.codex, "wxpusher.json"), "broken codex config");
+  f.write(path.join(f.codex, "agent-bell.json"), "broken codex config");
   succeeds(f.run(["--agent", "pi", "--non-interactive"], credentials));
-  assert.equal(fs.readFileSync(path.join(f.codex, "wxpusher.json"), "utf8"), "broken codex config");
+  assert.equal(fs.readFileSync(path.join(f.codex, "agent-bell.json"), "utf8"), "broken codex config");
   assert.equal(fs.existsSync(path.join(f.codex, "hooks.json")), false);
 });
 
@@ -175,7 +174,7 @@ test("dry run writes nothing, and dry run cannot send a test", () => {
 });
 
 test("invalid hooks abort before changing any deployment file and hide secrets", () => {
-  for (const [index, value] of ['{"secret":"SPT_do_not_print",', { hooks: [] }, { hooks: { Stop: null } }, { hooks: { Stop: [{ hooks: null }] } }].entries()) {
+  for (const [index, value] of ['{"secret":"secret_do_not_print",', { hooks: [] }, { hooks: { Stop: null } }, { hooks: { Stop: [{ hooks: null }] } }].entries()) {
     const f = fixture(`bad hooks ${index}`);
     const file = path.join(f.codex, "hooks.json");
     f.write(file, value);
@@ -183,9 +182,9 @@ test("invalid hooks abort before changing any deployment file and hide secrets",
     const result = f.run(["--agent", "both", "--non-interactive"], credentials);
     assert.equal(result.status, 1);
     assert.equal(fs.readFileSync(file, "utf8"), bytes);
-    assert.equal(fs.existsSync(path.join(f.codex, "wxpusher.json")), false);
+    assert.equal(fs.existsSync(path.join(f.codex, "agent-bell.json")), false);
     assert.equal(fs.existsSync(f.pi), false);
-    assert.doesNotMatch(result.stderr, /SPT_do_not_print/);
+    assert.doesNotMatch(result.stderr, /secret_do_not_print/);
   }
 });
 
@@ -193,11 +192,11 @@ test("existing hooks and per-machine config survive a credential update", () => 
   const f = fixture("preserve");
   const oldHook = { description: "keep", hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo hello" }] }], Stop: [{ matcher: "", hooks: [{ type: "command", command: "echo done" }] }] } };
   f.write(path.join(f.codex, "hooks.json"), oldHook);
-  f.write(path.join(f.codex, "wxpusher.json"), { spt: "SPT_old", host: "old-host", proxy: "http://127.0.0.1:7897", summary: { model: "fixture-model", api_key: "fixture-key", base_url: "https://summary.invalid/v1" } });
-  f.write(path.join(f.repo, "wxpusher.json"), { spt: "SPT_new" });
+  f.write(path.join(f.codex, "agent-bell.json"), { feishu_webhook: webhook + "-old", host: "old-host", proxy: "http://127.0.0.1:7897", summary: { model: "fixture-model", api_key: "fixture-key", base_url: "https://summary.invalid/v1" } });
+  f.write(path.join(f.repo, "agent-bell.json"), { feishu_webhook: webhook });
   succeeds(f.run(["--agent", "codex", "--non-interactive"]));
-  const config = JSON.parse(fs.readFileSync(path.join(f.codex, "wxpusher.json")));
-  assert.equal(config.spt, "SPT_new");
+  const config = JSON.parse(fs.readFileSync(path.join(f.codex, "agent-bell.json")));
+  assert.equal(config.feishu_webhook, webhook);
   assert.equal(config.host, "old-host");
   assert.equal(config.proxy, "http://127.0.0.1:7897");
   assert.equal(config.summary.model, "fixture-model");
@@ -209,19 +208,19 @@ test("existing hooks and per-machine config survive a credential update", () => 
 
 test("legacy Pi credentials migrate without changing the old Codex files", () => {
   const f = fixture("legacy pi");
-  const file = path.join(f.codex, "wxpusher.json");
-  f.write(file, { spt: "SPT_legacy", host: "legacy-host", summary: { model: "keep" } });
+  const file = path.join(f.codex, "agent-bell.json");
+  f.write(file, { feishu_webhook: webhook, host: "legacy-host", summary: { model: "keep" } });
   const bytes = fs.readFileSync(file, "utf8");
   succeeds(f.run(["--agent", "pi", "--non-interactive"]));
   assert.equal(fs.readFileSync(file, "utf8"), bytes);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(f.pi, "wxpusher.json"))).summary.model, "keep");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.pi, "agent-bell.json"))).summary.model, "keep");
   assert.equal(fs.existsSync(path.join(f.codex, "hooks.json")), false);
 });
 
 test("legacy Codex command retains exact hook bytes; --node changes only our handler", () => {
   const f = fixture("legacy hook");
   const file = path.join(f.codex, "hooks.json");
-  const command = `node "${path.join(f.codex, "send-wxpusher-stop.mjs")}"`;
+  const command = `node "${path.join(f.codex, "send-agent-bell.mjs")}"`;
   const hook = { type: "command", command, timeout: 5 };
   f.write(file, { hooks: { Stop: [{ hooks: [hook] }] } });
   const bytes = fs.readFileSync(file, "utf8");
@@ -232,6 +231,29 @@ test("legacy Codex command retains exact hook bytes; --node changes only our han
   assert.equal(groups.length, 1);
   assert.equal(groups[0].hooks[0].timeout, 5);
   assert.notEqual(groups[0].hooks[0].command, command);
+});
+
+test("Codex migration removes obsolete credentials and keeps the trusted Stop command working", () => {
+  const f = fixture("upgrade");
+  const legacy = path.join(f.codex, "send-wxpusher-stop.mjs");
+  const oldConfig = path.join(f.codex, "wxpusher.json");
+  const oldHook = {hooks: {Stop: [{hooks: [{type: "command", command: `node "${legacy}"`}]}]}};
+  f.write(legacy, "// old sender");
+  f.write(oldConfig, {feishu_webhook: webhook, host: "desktop", channel: "feishu", spt: "obsolete", uids: ["obsolete"]});
+  f.write(path.join(f.codex, "hooks.json"), oldHook);
+  const args = ["--agent", "codex", "--non-interactive"];
+  succeeds(f.run([...args, "--dry-run"]));
+  assert.ok(fs.existsSync(oldConfig));
+  succeeds(f.run(args));
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.codex, "hooks.json"))), oldHook);
+  const config = JSON.parse(fs.readFileSync(path.join(f.codex, "agent-bell.json")));
+  assert.equal(config.feishu_webhook, webhook);
+  assert.ok(!JSON.stringify(config).includes("obsolete"));
+  assert.ok(!fs.existsSync(oldConfig));
+  succeeds(f.run(args));
+  succeeds(f.run([], {AGENT_BELL_SYNC: "1"}, JSON.stringify({title: "迁移测试"}), legacy));
+  assert.equal(f.requests().length, 1);
+  assert.equal(f.requests()[0].url, webhook);
 });
 
 test("a non-executable Node path fails before deployment", { skip: process.platform === "win32" }, () => {
@@ -248,56 +270,56 @@ test("a non-executable Node path fails before deployment", { skip: process.platf
 
 test("bad configs and unknown options fail without deployment or credential disclosure", () => {
   const f = fixture("bad config");
-  const file = path.join(f.repo, "wxpusher.json");
-  f.write(file, '{"spt":"SPT_do_not_print",');
+  const file = path.join(f.repo, "agent-bell.json");
+  f.write(file, '{"spt":"secret_do_not_print",');
   const result = f.run(["--agent", "both", "--non-interactive"]);
   assert.equal(result.status, 1);
-  assert.doesNotMatch(result.stderr, /SPT_do_not_print/);
+  assert.doesNotMatch(result.stderr, /secret_do_not_print/);
   assert.equal(fs.existsSync(f.codex), false);
   assert.equal(f.run(["--unknown"]).status, 1);
   assert.equal(f.run(["--agent"]).status, 1);
-  const clean = fixture("missing spt");
+  const clean = fixture("missing webhook");
   assert.equal(clean.run(["--agent", "pi", "--non-interactive"]).status, 1);
   succeeds(clean.run(["--help"]));
   assert.equal(fs.existsSync(clean.pi), false);
 });
 
-test("interactive setup hides the SPT and needs no repository JSON", () => {
-  const f = fixture("interactive", ["both", "SPT_hidden_fixture", "desktop", "n"]);
+test("interactive setup hides the webhook and needs no repository JSON", () => {
+  const f = fixture("interactive", ["both", webhook, "desktop", "n"]);
   const result = f.run();
   succeeds(result);
-  assert.doesNotMatch(result.stdout + result.stderr, /SPT_hidden_fixture/);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(f.codex, "wxpusher.json"))).spt, "SPT_hidden_fixture");
+  assert.ok(!(result.stdout + result.stderr).includes(webhook));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.codex, "agent-bell.json"))).feishu_webhook, webhook);
   assert.equal(f.requests().length, 0);
 });
 
 test("interactive test consent sends the selected agent notification", () => {
-  const f = fixture("interactive test", ["pi", "SPT_hidden_fixture", "desktop", "y"]);
+  const f = fixture("interactive test", ["pi", webhook, "desktop", "y"]);
   succeeds(f.run());
   assert.equal(f.requests().length, 1);
-  assert.match(f.requests()[0].body.content, /Pi/);
+  assert.match(f.requests()[0].body.content.text, /Pi/);
 });
 
 test("installer reports test failure and keeps the installed configuration", () => {
   const f = fixture("install test failure");
-  const result = f.run(["--agent", "pi", "--test", "--non-interactive"], { ...credentials, WX_TEST_FAIL: "1" });
+  const result = f.run(["--agent", "pi", "--test", "--non-interactive"], { ...credentials, BELL_TEST_FAIL: "1" });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /测试推送失败/);
-  assert.doesNotMatch(result.stderr, /SPT_do_not_print/);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(f.pi, "wxpusher.json"))).spt, credentials.WXPUSHER_SPT);
+  assert.doesNotMatch(result.stderr, /secret_do_not_print/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.pi, "agent-bell.json"))).feishu_webhook, webhook);
 });
 
 test("sender test failure is observable but ordinary hook errors never block", () => {
   const f = fixture("sender errors");
   succeeds(f.run(["--agent", "codex", "--non-interactive"], credentials));
-  const sender = path.join(f.codex, "send-wxpusher-stop.mjs");
-  const failure = f.run(["--test"], { WX_TEST_FAIL: "1" }, "", sender);
+  const sender = path.join(f.codex, "send-agent-bell.mjs");
+  const failure = f.run(["--test"], { BELL_TEST_FAIL: "1" }, "", sender);
   assert.equal(failure.status, 1);
-  assert.doesNotMatch(failure.stderr, /SPT_do_not_print/);
+  assert.doesNotMatch(failure.stderr, /secret_do_not_print/);
   const malformed = f.run([], {}, "not-json", sender);
   succeeds(malformed);
   assert.deepEqual(JSON.parse(malformed.stdout), {});
-  const dry = f.run([], { CODEX_STOP_WXPUSHER_DRY_RUN: "1" }, "{}", sender);
+  const dry = f.run([], { AGENT_BELL_DRY_RUN: "1" }, "{}", sender);
   succeeds(dry);
   assert.deepEqual(JSON.parse(dry.stdout), {});
 });
@@ -305,23 +327,22 @@ test("sender test failure is observable but ordinary hook errors never block", (
 test("sender falls back without model credentials, and supports Codex env_key summaries", () => {
   const f = fixture("summary");
   succeeds(f.run(["--agent", "codex", "--non-interactive"], credentials));
-  const sender = path.join(f.codex, "send-wxpusher-stop.mjs");
-  succeeds(f.run([], { WXPUSHER_SYNC: "1" }, JSON.stringify({ last_assistant_message: "**完成修复**\n详情" }), sender));
+  const sender = path.join(f.codex, "send-agent-bell.mjs");
+  succeeds(f.run([], { AGENT_BELL_SYNC: "1" }, JSON.stringify({ last_assistant_message: "**完成修复**\n详情" }), sender));
   assert.equal(f.requests().length, 1);
-  assert.equal(f.requests()[0].body.summary, "完成修复");
-  assert.match(f.requests()[0].body.content, /^完成修复\n.+ · \d{2}:\d{2}$/);
-  f.write(path.join(f.codex, "config.toml"), 'model = "fixture-model"\nmodel_provider = "fixture"\n[model_providers.fixture]\nbase_url = "https://summary.invalid/v1"\nenv_key = "WX_TEST_PROVIDER_KEY"\n');
-  succeeds(f.run([], { WXPUSHER_SYNC: "1", WX_TEST_PROVIDER_KEY: "fixture-key" }, JSON.stringify({ last_assistant_message: "完成修复" }), sender));
+  assert.match(f.requests()[0].body.content.text, /^完成修复\n.+ · \d{2}:\d{2}$/);
+  f.write(path.join(f.codex, "config.toml"), 'model = "fixture-model"\nmodel_provider = "fixture"\n[model_providers.fixture]\nbase_url = "https://summary.invalid/v1"\nenv_key = "BELL_TEST_PROVIDER_KEY"\n');
+  succeeds(f.run([], { AGENT_BELL_SYNC: "1", BELL_TEST_PROVIDER_KEY: "fixture-key" }, JSON.stringify({ last_assistant_message: "完成修复" }), sender));
   assert.equal(f.requests().length, 3);
   assert.equal(f.requests()[1].body.model, "fixture-model");
-  assert.match(f.requests()[2].body.content, /模拟任务摘要/);
+  assert.match(f.requests()[2].body.content.text, /模拟任务摘要/);
 });
 
 test("Codex suggestion results and empty completions never request summaries or push", () => {
   const f = fixture("ignored completions");
   succeeds(f.run(["--agent", "codex", "--non-interactive"], credentials));
-  f.write(path.join(f.codex, "config.toml"), 'model = "fixture-model"\nmodel_provider = "fixture"\n[model_providers.fixture]\nbase_url = "https://summary.invalid/v1"\nenv_key = "WX_TEST_PROVIDER_KEY"\n');
-  const sender = path.join(f.codex, "send-wxpusher-stop.mjs");
+  f.write(path.join(f.codex, "config.toml"), 'model = "fixture-model"\nmodel_provider = "fixture"\n[model_providers.fixture]\nbase_url = "https://summary.invalid/v1"\nenv_key = "BELL_TEST_PROVIDER_KEY"\n');
+  const sender = path.join(f.codex, "send-agent-bell.mjs");
   for (const payload of [
     {}, null, { last_assistant_message: null }, { last_assistant_message: " \n " },
     { last_assistant_message: "<think>只有思考内容</think>" },
@@ -330,7 +351,7 @@ test("Codex suggestion results and empty completions never request summaries or 
     { last_user_message: "后台建议请求", last_assistant_message: ' { "suggestions": [] } ' },
     { last_assistant_message: '{"suggestions":[{"title":"后台建议"}]}' },
   ]) {
-    const result = f.run([], { WXPUSHER_SYNC: "1", WX_TEST_PROVIDER_KEY: "fixture-key" }, JSON.stringify(payload), sender);
+    const result = f.run([], { AGENT_BELL_SYNC: "1", BELL_TEST_PROVIDER_KEY: "fixture-key" }, JSON.stringify(payload), sender);
     succeeds(result);
     assert.deepEqual(JSON.parse(result.stdout), {});
     assert.equal(f.requests().length, 0, JSON.stringify(payload));
@@ -342,7 +363,7 @@ test("Codex suggestion results and empty completions never request summaries or 
 test("worker skips suggestion results and missing payloads", () => {
   const f = fixture("ignored worker");
   succeeds(f.run(["--agent", "codex", "--non-interactive"], credentials));
-  const sender = path.join(f.codex, "send-wxpusher-stop.mjs");
+  const sender = path.join(f.codex, "send-agent-bell.mjs");
   const job = path.join(f.home, "tmp", "job.json");
   f.write(job, { last_assistant_message: '{"suggestions":[]}' });
   succeeds(f.run(["--worker", job], {}, "", sender));
@@ -354,7 +375,7 @@ test("worker skips suggestion results and missing payloads", () => {
 test("normal text, business JSON, explicit titles and Pi replies still push", () => {
   const f = fixture("preserved completions");
   succeeds(f.run(["--agent", "codex", "--non-interactive"], credentials));
-  const sender = path.join(f.codex, "send-wxpusher-stop.mjs");
+  const sender = path.join(f.codex, "send-agent-bell.mjs");
   for (const [payload, agent, expected] of [
     [{ last_assistant_message: "修复已完成" }, "Codex", "修复已完成"],
     [{ last_assistant_message: '{"status":"ok"}' }, "Codex", '{"status":"ok"}'],
@@ -363,8 +384,8 @@ test("normal text, business JSON, explicit titles and Pi replies still push", ()
     [{ title: "手动通知" }, "Codex", "手动通知"],
     [{ last_assistant_message: '{"suggestions":[]}' }, "Pi", '{"suggestions":[]}'],
   ]) {
-    succeeds(f.run(["--agent", agent], { WXPUSHER_SYNC: "1" }, JSON.stringify(payload), sender));
-    assert.ok(f.requests().at(-1).body.content.includes(expected));
+    succeeds(f.run(["--agent", agent], { AGENT_BELL_SYNC: "1" }, JSON.stringify(payload), sender));
+    assert.ok(f.requests().at(-1).body.content.text.includes(expected));
   }
   assert.equal(f.requests().length, 6);
 });
@@ -372,12 +393,12 @@ test("normal text, business JSON, explicit titles and Pi replies still push", ()
 test("detached worker consumes its payload and sends without blocking the hook", async () => {
   const f = fixture("worker");
   succeeds(f.run(["--agent", "pi", "--non-interactive"], credentials));
-  const result = f.run(["--agent", "Pi"], {}, JSON.stringify({ last_assistant_message: "后台通知" }), path.join(f.pi, "send-wxpusher-stop.mjs"));
+  const result = f.run(["--agent", "Pi"], {}, JSON.stringify({ last_assistant_message: "后台通知" }), path.join(f.pi, "send-agent-bell.mjs"));
   succeeds(result);
   assert.deepEqual(JSON.parse(result.stdout), {});
   for (let i = 0; i < 50 && f.requests().length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(f.requests().length, 1);
-  assert.match(f.requests()[0].body.content, /Pi.*后台通知/s);
+  assert.match(f.requests()[0].body.content.text, /Pi.*后台通知/s);
   assert.equal(fs.readdirSync(path.join(f.home, "tmp")).length, 0);
 });
 
@@ -397,14 +418,14 @@ childProcess.spawn = (bin, args, options) => {
   return child;
 };
 syncBuiltinESMExports();
-const extension = (await import(${JSON.stringify(pathToFileURL(path.join(f.repo, "codex-stop-wxpusher.ts")).href)})).default;
+const extension = (await import(${JSON.stringify(pathToFileURL(path.join(f.repo, "agent-bell.ts")).href)})).default;
 const handlers = {};
 extension({ on(event, handler) { handlers[event] = handler; } });
 handlers.agent_start();
 handlers.message_end({message: {role: "user", content: [{type: "text", text: "构建通知"}]}});
 handlers.message_end({message: {role: "assistant", content: [{type: "text", text: "完成"}]}});
 await handlers.agent_settled({}, {});
-assert.equal(sent[0].args[0], ${JSON.stringify(path.join(f.pi, "send-wxpusher-stop.mjs"))});
+assert.equal(sent[0].args[0], ${JSON.stringify(path.join(f.pi, "send-agent-bell.mjs"))});
 assert.equal(sent[0].payload.last_user_message, "构建通知");
 assert.equal(sent[0].payload.last_assistant_message, "完成");
 assert.equal(sent[0].options.windowsHide, true);
@@ -421,21 +442,21 @@ assert.equal(sent[1].payload.last_assistant_message, "");
 test("proxy is a fallback, private jobs are cleaned after success and spawn failures", () => {
   for (const [name, extra, expectedSummaries] of [
     ["direct success", {}, 1],
-    ["proxy fallback", { WX_TEST_DIRECT_FAIL: "1" }, 2],
-    ["proxy spawn failure", { WX_TEST_DIRECT_FAIL: "1", WX_TEST_SPAWN_FAIL: "1" }, 1],
+    ["proxy fallback", { BELL_TEST_DIRECT_FAIL: "1" }, 2],
+    ["proxy spawn failure", { BELL_TEST_DIRECT_FAIL: "1", BELL_TEST_SPAWN_FAIL: "1" }, 1],
   ]) {
     const f = fixture(name);
-    f.write(path.join(f.repo, "wxpusher.json"), {
-      spt: "SPT_fixture", proxy: "http://proxy.invalid", node: process.execPath,
+    f.write(path.join(f.repo, "agent-bell.json"), {
+      feishu_webhook: webhook, proxy: "http://proxy.invalid", node: process.execPath,
       summary: { model: "fixture", base_url: "https://summary.invalid/v1", api_key: "fixture-key" },
     });
     succeeds(f.run(["--agent", "codex", "--non-interactive"]));
-    succeeds(f.run([], { WXPUSHER_SYNC: "1", ...extra }, JSON.stringify({ last_assistant_message: "完成离线验证" }), path.join(f.codex, "send-wxpusher-stop.mjs")));
+    succeeds(f.run([], { AGENT_BELL_SYNC: "1", ...extra }, JSON.stringify({ last_assistant_message: "完成离线验证" }), path.join(f.codex, "send-agent-bell.mjs")));
     const summaries = f.requests().filter(r => r.url.endsWith("/chat/completions"));
     assert.equal(summaries.length, expectedSummaries);
     assert.equal(summaries[0].proxy, false);
     if (summaries.length === 2) assert.equal(summaries[1].proxy, true);
-    assert.equal(f.requests().filter(r => r.url.endsWith("simple-push")).length, 1);
+    assert.equal(f.requests().filter(r => r.url === webhook).length, 1);
     if (name === "direct success") assert.equal(f.jobModes().length, 0);
     else {
       assert.equal(f.jobModes().length, 1);
@@ -448,7 +469,7 @@ test("proxy is a fallback, private jobs are cleaned after success and spawn fail
 test("detached worker spawn failure cleans its private payload without failing the hook", () => {
   const f = fixture("failed worker spawn");
   succeeds(f.run(["--agent", "codex", "--non-interactive"], credentials));
-  const result = f.run([], { WX_TEST_SPAWN_FAIL: "1" }, JSON.stringify({ last_assistant_message: "离线任务" }), path.join(f.codex, "send-wxpusher-stop.mjs"));
+  const result = f.run([], { BELL_TEST_SPAWN_FAIL: "1" }, JSON.stringify({ last_assistant_message: "离线任务" }), path.join(f.codex, "send-agent-bell.mjs"));
   succeeds(result);
   assert.deepEqual(JSON.parse(result.stdout), {});
   if (process.platform !== "win32") assert.deepEqual(f.jobModes(), [{fileMode: 0o600, dirMode: 0o700}]);

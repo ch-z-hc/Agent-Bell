@@ -1,5 +1,5 @@
 // Agent-Bell stop notification for Codex (Stop hook) and Pi (agent_settled extension).
-// Deployed by install.mjs; edit the source copy in the agent-wxpusher repository.
+// Deployed by install.mjs; edit the source copy in the Agent-Bell repository.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,14 +9,12 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 
 // Each deployed copy reads its own config; Pi no longer requires Codex.
-const CONFIG = path.join(path.dirname(fileURLToPath(import.meta.url)), "wxpusher.json");
-const PUSH_URL = "https://wxpusher.zjiecode.com/api/send/message/simple-push";
+const CONFIG = path.join(path.dirname(fileURLToPath(import.meta.url)), "agent-bell.json");
 const MAX_MESSAGE_LENGTH = 2000;
-const MAX_SUMMARY_LENGTH = 60;
 const MAX_CONTEXT_CHARS = 1500;
 const PUSH_TIMEOUT = 15_000;
 const SUMMARY_TIMEOUT = 25_000;
-const SUMMARY_MARKER = "WXPUSHER_RECAP:";
+const SUMMARY_MARKER = "AGENT_BELL_RECAP:";
 const TRANSCRIPT_TAIL_BYTES = 262_144;
 const SUMMARY_PROMPT =
   "用一句不超过 40 字的中文概括这次任务实际做了什么（做了什么、动了哪里）。只输出这句话本身，不要前缀、引号、结尾句号。";
@@ -28,12 +26,12 @@ function argOf(name) {
 }
 
 // Which agent is pushing: the Codex Stop hook passes nothing (default), the Pi
-// extension passes --agent Pi. WXPUSHER_AGENT works too (ad-hoc shell hooks).
+// extension passes --agent Pi. AGENT_BELL_AGENT works too (ad-hoc shell hooks).
 function agentOf() {
-  return argOf("--agent") || (process.env.WXPUSHER_AGENT || "").trim() || "Codex";
+  return argOf("--agent") || (process.env.AGENT_BELL_AGENT || process.env.WXPUSHER_AGENT || "").trim() || "Codex";
 }
 
-// Which machine: wxpusher.json "host" wins, because several machines can share
+// Which machine: agent-bell.json "host" wins, because several machines can share
 // one hostname and the phone has to tell them apart.
 function hostOf(config) {
   const value = typeof config.host === "string" ? config.host.trim() : "";
@@ -160,7 +158,7 @@ function codexEndpoint() {
 // Which model writes the recap: the model the agent is actually using wins, so
 // there is one less thing to keep in sync. Order: what the caller told us (Pi
 // passes its live model + resolved auth), then Codex's own provider, then an
-// explicit `summary` block in wxpusher.json for machines with neither.
+// explicit `summary` block in agent-bell.json for machines with neither.
 function endpointCandidates(config, input) {
   const out = [];
   const seen = new Set();
@@ -209,13 +207,13 @@ async function summarize(config, input) {
 async function tryRoutes(target, context, proxy, config) {
   const direct = await summaryCall(target, context);
   if (direct) return direct;
-  if (proxy && !process.env.WXPUSHER_SUMMARIZE_ONLY)
+  if (proxy && !process.env.AGENT_BELL_SUMMARIZE_ONLY)
     return summarizeViaProxy(proxy, target, context, config);
   return "";
 }
 
 function createJob(payload) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wxpusher-job-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-bell-job-"));
   const file = path.join(dir, "payload.json");
   try {
     fs.writeFileSync(file, JSON.stringify(payload), { mode: 0o600, flag: "wx" });
@@ -228,7 +226,7 @@ function createJob(payload) {
 
 function removeJob(file) {
   try { fs.unlinkSync(file); } catch { /* already consumed */ }
-  if (path.basename(file) === "payload.json" && path.basename(path.dirname(file)).startsWith("wxpusher-job-")) {
+  if (path.basename(file) === "payload.json" && path.basename(path.dirname(file)).startsWith("agent-bell-job-")) {
     try { fs.rmdirSync(path.dirname(file)); } catch { /* only remove our empty job directory */ }
   }
 }
@@ -244,7 +242,7 @@ function summarizeViaProxy(proxy, target, context, config = {}) {
     try {
       tmp = createJob({ target, context });
       const child = spawn(nodeBin, [process.argv[1], "--summarize-only", tmp], {
-        env: { ...process.env, WXPUSHER_SUMMARIZE_ONLY: "1", NODE_USE_ENV_PROXY: "1",
+        env: { ...process.env, AGENT_BELL_SUMMARIZE_ONLY: "1", NODE_USE_ENV_PROXY: "1",
                HTTP_PROXY: proxy, HTTPS_PROXY: proxy },
         stdio: ["ignore", "pipe", "ignore"],
         windowsHide: true,
@@ -296,56 +294,44 @@ async function summaryCall(target, context) {
   }
 }
 
-function messageOf(recap, host, agent, feishu) {
+function messageOf(recap, host, agent) {
   if (agent.toLowerCase() === "codex") {
     const time = new Intl.DateTimeFormat("zh-CN", {
       timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
     }).format(new Date());
-    return {
-      content: `${recap}\n${host} · ${time}`.slice(0, MAX_MESSAGE_LENGTH),
-      summary: recap.slice(0, MAX_SUMMARY_LENGTH),
-    };
+    return `${recap}\n${host} · ${time}`.slice(0, MAX_MESSAGE_LENGTH);
   }
   const time = new Intl.DateTimeFormat("zh-CN", {
     timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
   }).format(new Date()).replace(/\//g, "-");
   const content = `[${host} · ${agent}]\n${recap}\n任务已完成\n时间：${time}`;
-  return {
-    content: (feishu ? "[Agent-Bell] " : "") + content.slice(0, MAX_MESSAGE_LENGTH),
-    summary: `${host} · ${agent} · ${recap}`.slice(0, MAX_SUMMARY_LENGTH),
-  };
+  return "[Agent-Bell] " + content.slice(0, MAX_MESSAGE_LENGTH);
 }
 
 async function push(input, agent) {
   if (!shouldNotify(input, agent)) return;
   const config = JSON.parse(fs.readFileSync(CONFIG, "utf8"));
-  const channel = config.channel ?? "wxpusher";
-  const feishu = channel === "feishu";
-  if (feishu) {
-    if (!config.feishu_webhook?.startsWith("https://open.feishu.cn/open-apis/bot/v2/hook/")) throw new Error("飞书 Webhook 无效");
-  } else if (channel !== "wxpusher" || !config.spt) throw new Error("通知渠道配置无效");
+  if (!config.feishu_webhook?.startsWith("https://open.feishu.cn/open-apis/bot/v2/hook/")) throw new Error("飞书 Webhook 无效");
   const host = hostOf(config);
   const recap = (await summarize(config, input)) || fallbackRecap(input, agent);
-  const { content, summary } = messageOf(recap, host, agent, feishu);
-  const response = await fetch(feishu ? config.feishu_webhook : PUSH_URL, {
+  const text = messageOf(recap, host, agent);
+  const response = await fetch(config.feishu_webhook, {
     redirect: "error",
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(feishu
-      ? { msg_type: "text", content: { text: content } }
-      : { spt: config.spt, content, summary, contentType: 1 }),
+    body: JSON.stringify({ msg_type: "text", content: { text } }),
     signal: AbortSignal.timeout(PUSH_TIMEOUT),
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok || result.code !== (feishu ? 0 : 1000)) throw new Error(`通知发送失败（HTTP ${response.status}）`);
+  if (!response.ok || result.code !== 0) throw new Error(`通知发送失败（HTTP ${response.status}）`);
 }
 
 async function main() {
   const agent = agentOf();
   if (process.argv.includes("--test")) {
     await push({ title: agent.toLowerCase() === "codex" ? "通知测试" : "Agent-Bell 测试通知" }, agent);
-    console.log(`[wxpusher] ${agent} 测试通知已发送`);
+    console.log(`[agent-bell] ${agent} 测试通知已发送`);
     return;
   }
   const summarizeOnly = argOf("--summarize-only");
@@ -372,7 +358,7 @@ async function main() {
   const inputText = await readStdin();
   const payload = inputText.trim() ? JSON.parse(inputText) : {};
   if (!shouldNotify(payload, agent)) return;
-  if (process.env.WXPUSHER_SYNC === "1") {
+  if ((process.env.AGENT_BELL_SYNC ?? process.env.WXPUSHER_SYNC) === "1") {
     await push(payload, agent);
     return;
   }
@@ -396,12 +382,12 @@ async function main() {
 
 const hookMode = !process.argv.some((arg) => ["--test", "--worker", "--summarize-only"].includes(arg));
 try {
-  if (process.env.CODEX_STOP_WXPUSHER_DRY_RUN !== "1") await main();
+  if (process.env.AGENT_BELL_DRY_RUN !== "1" && process.env.CODEX_STOP_WXPUSHER_DRY_RUN !== "1") await main();
 } catch (error) {
   // Notifications must never block a completed agent turn.
-  if (!hookMode || process.env.WXPUSHER_SYNC === "1") {
+  if (!hookMode || (process.env.AGENT_BELL_SYNC ?? process.env.WXPUSHER_SYNC) === "1") {
     // Do not print parser errors or upstream responses that may echo secrets.
-    console.error("[wxpusher] 推送失败，请检查通知渠道、凭据和网络连接");
+    console.error("[agent-bell] 推送失败，请检查通知渠道、凭据和网络连接");
     process.exitCode = 1;
   }
 } finally {

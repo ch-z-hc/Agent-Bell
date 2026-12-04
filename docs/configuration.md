@@ -1,37 +1,33 @@
 # 配置说明
 
-飞书需要群自定义机器人的 Webhook 地址，WxPusher 需要 SPT。以下选项用于自动化安装、调整部署位置或配置摘要。
-
 ## 非交互安装
 
-飞书可在本地配置中设置 `"channel": "feishu"` 和 `feishu_webhook`，也可指定 `--channel feishu` 并从环境变量 `FEISHU_WEBHOOK` 读取地址。安装器会把所选渠道和凭据保存到目标 agent 的私有配置中。启用飞书关键词校验时，将各发送端配置的 `host` 分别添加为关键词。只配置旧关键词 `Agent-Bell` 会导致新的 Codex 通知被拒收。当前发送器不生成签名。
-
-WxPusher 将凭据放入本地配置文件，例如仓库根目录的 `wxpusher.json`：
+把飞书群自定义机器人的 Webhook 地址写入本地 `agent-bell.json`：
 
 ```json
 {
-  "spt": "SPT_your_token"
+  "feishu_webhook": "https://open.feishu.cn/open-apis/bot/v2/hook/YOUR_WEBHOOK_ID"
 }
 ```
 
-把占位值换成自己的 SPT，然后运行：
+把占位值换成群机器人的地址，然后运行：
 
 ```sh
-node install.mjs --agent both --config wxpusher.json --non-interactive --dry-run
-node install.mjs --agent both --config wxpusher.json --non-interactive
+node install.mjs --agent both --config agent-bell.json --non-interactive --dry-run
+node install.mjs --agent both --config agent-bell.json --non-interactive
 ```
 
 第一条只预览，第二条执行安装。非交互模式下不询问测试推送；需要测试时另加 `--test`。
 
-也可以由运行环境提供 `WXPUSHER_SPT`，无需创建凭据文件或把 SPT 写进命令行参数：
+也可以由运行环境提供 `FEISHU_WEBHOOK`，无需创建凭据文件或把 Webhook 写进命令行参数：
 
 ```sh
 node install.mjs --agent pi --non-interactive
 ```
 
-这条命令要求环境中已有 `WXPUSHER_SPT`，或者已有可用的本地配置。
+这条命令要求环境中已有 `FEISHU_WEBHOOK`，或者已有可用的本地配置。
 
-SPT 的取值顺序是：本次交互输入 → `WXPUSHER_SPT` → `--config` 指定的文件（未指定时读取仓库的 `wxpusher.json`）→ 已安装的配置。
+Webhook 的取值顺序是：本次交互输入 → `FEISHU_WEBHOOK` → `--config` 指定的文件（未指定时读取仓库的 `agent-bell.json`）→ 已安装的配置。
 
 `host`、`proxy` 和 `node` 则优先采用命令行参数，其次是已安装的值，最后才是配置文件中的值。更新时不会用仓库里的机器设置覆盖另一台机器的设置。`summary` 等其他字段会合并，输入配置中的同名字段覆盖已有值。
 
@@ -39,32 +35,35 @@ SPT 的取值顺序是：本次交互输入 → `WXPUSHER_SPT` → `--config` �
 
 | 参数 | 作用 |
 | --- | --- |
-| `--channel wxpusher\|feishu` | 选择通知渠道；首次安装默认 WxPusher，更新时可沿用已保存的渠道 |
 | `--agent codex\|pi\|both` | 选择目标；未指定时按现有目录检测，交互模式可重新选择 |
 | `--host <名称>` | 通知中显示的机器名，默认使用已有值或系统主机名 |
 | `--config <文件>` | 读取本地 JSON 配置文件 |
 | `--proxy <URL>` | 摘要请求使用的代理，不为通知推送请求设置代理 |
 | `--node <路径>` | Node 可执行文件的绝对路径，默认沿用已有值或当前解释器 |
-| `--non-interactive` | 不询问输入，缺少所选渠道的凭据时退出 |
+| `--non-interactive` | 不询问输入，缺少有效的飞书 Webhook 时退出 |
 | `--dry-run` | 只显示将修改的文件，不写文件、不发消息 |
 | `--test` | 安装后为每个选定 agent 发送一条真实测试通知 |
 | `--help` | 显示用法 |
 
 `--dry-run` 和 `--test` 不能同时使用。
 
+启用飞书关键词校验时，把各发送端的机器名分别添加为关键词。
+
 ## 部署位置
 
 | 文件 | Codex | Pi |
 | --- | --- | --- |
-| 运行时配置 | `~/.codex/wxpusher.json` | `~/.pi/agent/wxpusher.json` |
-| 发送脚本 | `~/.codex/send-wxpusher-stop.mjs` | `~/.pi/agent/send-wxpusher-stop.mjs` |
-| 接入入口 | `~/.codex/hooks.json` 中的 `Stop` | `~/.pi/agent/extensions/codex-stop-wxpusher.ts` |
+| 运行时配置 | `~/.codex/agent-bell.json` | `~/.pi/agent/agent-bell.json` |
+| 发送脚本 | `~/.codex/send-agent-bell.mjs` | `~/.pi/agent/send-agent-bell.mjs` |
+| 接入入口 | `~/.codex/hooks.json` 中的 `Stop` | `~/.pi/agent/extensions/agent-bell.ts` |
 
 自定义目录使用 agent 的原生环境变量：Codex 的 `CODEX_HOME`、Pi 的 `PI_CODING_AGENT_DIR`。建议使用绝对路径，并在安装和运行 agent 时使用相同的设置。
 
+升级时，安装器会迁移已有的飞书地址和机器设置，并从安装目录移除旧配置。已注册旧版 Codex 命令的设备会保留一个同名转发脚本，使现有 hook 继续有效。
+
 两边的发送脚本内容相同，但各自读取旁边的配置。配置会记录 Node 路径，Pi 扩展和新建的 Codex hook 使用这份解释器。旧 Codex hook 保留原命令；显式传入 `--node` 才会更新它，之后可能需要重新审阅 hook。
 
-旧版 Pi 与 Codex 共用配置。首次安装独立 Pi 配置时，`--agent both` 会以已有 Codex 配置作为底稿；只安装 Pi 且没有提供新的凭据来源时，也会尝试沿用旧 Codex 配置。原文件不删除。
+旧版 Pi 与 Codex 共用配置。首次安装独立 Pi 配置时，`--agent both` 会以已有 Codex 配置作为底稿；只安装 Pi 且没有提供新的凭据来源时，也会尝试沿用旧 Codex 配置。
 
 ## 摘要
 
@@ -80,11 +79,11 @@ SPT 的取值顺序是：本次交互输入 → `WXPUSHER_SPT` → `--config` �
 
 自动读取不是通用的认证适配器。ChatGPT 登录、其他 API 协议或无法解析的 provider 配置，可能无法用来生成摘要。
 
-如需指定备用端点，在对应 agent 的运行时 `wxpusher.json` 中添加：
+如需指定备用端点，在对应 agent 的运行时 `agent-bell.json` 中添加：
 
 ```json
 {
-  "spt": "SPT_your_token",
+  "feishu_webhook": "https://open.feishu.cn/open-apis/bot/v2/hook/YOUR_WEBHOOK_ID",
   "host": "desktop",
   "summary": {
     "base_url": "https://your-api.example/v1",
@@ -100,17 +99,17 @@ SPT 的取值顺序是：本次交互输入 → `WXPUSHER_SPT` → `--config` �
 
 ## 调试
 
-`WXPUSHER_SYNC=1` 让发送脚本在前台完成摘要和推送，失败时返回非零退出码。`CODEX_STOP_WXPUSHER_DRY_RUN=1` 跳过摘要与推送；它不会撤销安装操作。
+`AGENT_BELL_SYNC=1` 让发送脚本在前台完成摘要和推送，失败时返回非零退出码。`AGENT_BELL_DRY_RUN=1` 跳过摘要与推送；它不会撤销安装操作。
 
 例如，在 Linux / macOS 上直接检查已部署的 Codex 发送脚本：
 
 ```sh
 printf '%s' '{"last_assistant_message":"通知链路测试"}' \
-  | WXPUSHER_SYNC=1 node ~/.codex/send-wxpusher-stop.mjs
+  | AGENT_BELL_SYNC=1 node ~/.codex/send-agent-bell.mjs
 ```
 
-这会发送真实消息，不是离线测试。Windows PowerShell 可设置 `$env:WXPUSHER_SYNC = '1'`，将同样的 JSON 字符串通过管道传给发送脚本。优先用[使用指南](guide.md#验证通知)中的 `--test` 命令检查，不需要手动拼接 hook 输入。
+这会发送真实消息，不是离线测试。Windows PowerShell 可设置 `$env:AGENT_BELL_SYNC = '1'`，将同样的 JSON 字符串通过管道传给发送脚本。优先用[使用指南](guide.md#验证通知)中的 `--test` 命令检查，不需要手动拼接 hook 输入。
 
-发送脚本的 `--summarize-only <文件>` 只请求摘要模型，不向 WxPusher 发消息。文件格式为 `{ "target": { "base_url": "...", "api_key": "...", "model": "..." }, "context": "..." }`；结果以 `WXPUSHER_RECAP:` 开头。此文件同样包含凭据，应妥善保管。
+发送脚本的 `--summarize-only <文件>` 只请求摘要模型，不向飞书发消息。文件格式为 `{ "target": { "base_url": "...", "api_key": "...", "model": "..." }, "context": "..." }`；结果以 `AGENT_BELL_RECAP:` 开头。此文件同样包含凭据，应妥善保管。
 
 后台任务和代理助手使用独立临时目录（POSIX 权限 `0700`），其中的 payload 文件权限为 `0600`。消费完成或子进程启动失败后清理文件和空目录；临时内容可能包含凭据与对话片段。

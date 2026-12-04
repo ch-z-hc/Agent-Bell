@@ -1,5 +1,5 @@
-// WxPusher "task done" push for Pi. Deployed by install.mjs in this folder into
-// ~/.pi/agent/extensions/; edit the source copy in the agent-wxpusher repository.
+// Agent-Bell notification for Pi. Deployed by install.mjs in this folder into
+// ~/.pi/agent/extensions/; edit the source copy in the Agent-Bell repository.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -8,7 +8,7 @@ import process from "node:process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 // Each agent has its own deployed copy of the same notifier.
-const STOP_HOOK = path.join(process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent"), "send-wxpusher-stop.mjs");
+const STOP_HOOK = path.join(process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent"), "send-agent-bell.mjs");
 
 function textOf(message: any): string {
   if (typeof message?.content === "string") return message.content.trim();
@@ -63,7 +63,7 @@ export default function (pi: ExtensionAPI) {
     }
     let nodeBin = process.execPath;
     try {
-      const config = JSON.parse(fs.readFileSync(path.join(path.dirname(STOP_HOOK), "wxpusher.json"), "utf8"));
+      const config = JSON.parse(fs.readFileSync(path.join(path.dirname(STOP_HOOK), "agent-bell.json"), "utf8"));
       if (typeof config.node === "string" && config.node.trim()) nodeBin = config.node;
     } catch { /* notifier failures must not affect the agent */ }
     const child = spawn(nodeBin, [STOP_HOOK, "--agent", "Pi"], {

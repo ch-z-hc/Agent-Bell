@@ -4,7 +4,7 @@
 
 ## 非交互安装
 
-飞书可在本地配置中设置 `"channel": "feishu"` 和 `feishu_webhook`，也可指定 `--channel feishu` 并从环境变量 `FEISHU_WEBHOOK` 读取地址。安装器会把所选渠道和凭据保存到目标 agent 的私有配置中。飞书安全设置支持关键词 `Agent-Bell`，当前发送器不生成签名。
+飞书可在本地配置中设置 `"channel": "feishu"` 和 `feishu_webhook`，也可指定 `--channel feishu` 并从环境变量 `FEISHU_WEBHOOK` 读取地址。安装器会把所选渠道和凭据保存到目标 agent 的私有配置中。启用飞书关键词校验时，将各发送端配置的 `host` 分别添加为关键词。只配置旧关键词 `Agent-Bell` 会导致新的 Codex 通知被拒收。当前发送器不生成签名。
 
 WxPusher 将凭据放入本地配置文件，例如仓库根目录的 `wxpusher.json`：
 

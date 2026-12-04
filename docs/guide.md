@@ -13,7 +13,7 @@ git clone https://github.com/ch-z-hc/Agent-Bell.git
 cd Agent-Bell
 ```
 
-**飞书**：在桌面端打开用于接收摘要的群，选择「设置 → 群机器人 → 添加机器人 → 自定义机器人」。复制 Webhook 地址，安全设置可选关键词 `Agent-Bell`，每条飞书通知都会带上它。运行：
+**飞书**：在桌面端打开用于接收摘要的群，选择「设置 → 群机器人 → 添加机器人 → 自定义机器人」。复制 Webhook 地址，如启用关键词校验，请把各发送端的机器名分别添加为关键词。运行：
 
 ```sh
 node install.mjs --channel feishu
@@ -75,7 +75,7 @@ node install.mjs
 
 ### 测试通知也收不到
 
-飞书请检查 Webhook 是否属于目标群、安全设置的关键词是否为 `Agent-Bell`，以及群通知是否开启。
+飞书请检查 Webhook 是否属于目标群、关键词列表是否包含当前发送端的机器名，以及群通知是否开启。
 
 WxPusher 请检查 SPT 和到 `wxpusher.zjiecode.com` 的网络连接。测试命令失败会返回非零退出码；如果接口请求成功但接收端没有提醒，检查 WxPusher 的消息列表和 [接收端通知设置](https://wxpusher.zjiecode.com/docs/open-app-note/)。
 

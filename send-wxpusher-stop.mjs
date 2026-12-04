@@ -296,14 +296,23 @@ async function summaryCall(target, context) {
   }
 }
 
-function messageOf(recap, host, agent) {
+function messageOf(recap, host, agent, feishu) {
+  if (agent.toLowerCase() === "codex") {
+    const time = new Intl.DateTimeFormat("zh-CN", {
+      timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).format(new Date());
+    return {
+      content: `${recap}\n${host} · ${time}`.slice(0, MAX_MESSAGE_LENGTH),
+      summary: recap.slice(0, MAX_SUMMARY_LENGTH),
+    };
+  }
   const time = new Intl.DateTimeFormat("zh-CN", {
     timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
   }).format(new Date()).replace(/\//g, "-");
   const content = `[${host} · ${agent}]\n${recap}\n任务已完成\n时间：${time}`;
   return {
-    content: content.slice(0, MAX_MESSAGE_LENGTH),
+    content: (feishu ? "[Agent-Bell] " : "") + content.slice(0, MAX_MESSAGE_LENGTH),
     summary: `${host} · ${agent} · ${recap}`.slice(0, MAX_SUMMARY_LENGTH),
   };
 }
@@ -318,13 +327,13 @@ async function push(input, agent) {
   } else if (channel !== "wxpusher" || !config.spt) throw new Error("通知渠道配置无效");
   const host = hostOf(config);
   const recap = (await summarize(config, input)) || fallbackRecap(input, agent);
-  const { content, summary } = messageOf(recap, host, agent);
+  const { content, summary } = messageOf(recap, host, agent, feishu);
   const response = await fetch(feishu ? config.feishu_webhook : PUSH_URL, {
     redirect: "error",
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(feishu
-      ? { msg_type: "text", content: { text: `[Agent-Bell] ${content}` } }
+      ? { msg_type: "text", content: { text: content } }
       : { spt: config.spt, content, summary, contentType: 1 }),
     signal: AbortSignal.timeout(PUSH_TIMEOUT),
   });
@@ -335,7 +344,7 @@ async function push(input, agent) {
 async function main() {
   const agent = agentOf();
   if (process.argv.includes("--test")) {
-    await push({ title: "Agent-Bell 测试通知" }, agent);
+    await push({ title: agent.toLowerCase() === "codex" ? "通知测试" : "Agent-Bell 测试通知" }, agent);
     console.log(`[wxpusher] ${agent} 测试通知已发送`);
     return;
   }

@@ -129,7 +129,11 @@ test("Feishu installs without an SPT, delivers text and reports a rejected keywo
     const request = f.requests().at(-1);
     assert.equal(request.url, url);
     assert.equal(request.body.msg_type, "text");
-    assert.ok(request.body.content.text.startsWith(`[Agent-Bell] [desktop · ${agent}]\n模拟任务摘要`));
+    if (agent === "Codex") {
+      assert.match(request.body.content.text, /^模拟任务摘要\ndesktop · (?:[01]\d|2[0-3]):[0-5]\d$/);
+    } else {
+      assert.ok(request.body.content.text.startsWith("[Agent-Bell] [desktop · Pi]\n模拟任务摘要"));
+    }
     const failure = f.run(["--test"], {WX_TEST_REJECT: "1"}, "", sender);
     assert.equal(failure.status, 1);
     assert.ok(!failure.stderr.includes(url));
@@ -304,7 +308,8 @@ test("sender falls back without model credentials, and supports Codex env_key su
   const sender = path.join(f.codex, "send-wxpusher-stop.mjs");
   succeeds(f.run([], { WXPUSHER_SYNC: "1" }, JSON.stringify({ last_assistant_message: "**完成修复**\n详情" }), sender));
   assert.equal(f.requests().length, 1);
-  assert.match(f.requests()[0].body.content, /完成修复/);
+  assert.equal(f.requests()[0].body.summary, "完成修复");
+  assert.match(f.requests()[0].body.content, /^完成修复\n.+ · \d{2}:\d{2}$/);
   f.write(path.join(f.codex, "config.toml"), 'model = "fixture-model"\nmodel_provider = "fixture"\n[model_providers.fixture]\nbase_url = "https://summary.invalid/v1"\nenv_key = "WX_TEST_PROVIDER_KEY"\n');
   succeeds(f.run([], { WXPUSHER_SYNC: "1", WX_TEST_PROVIDER_KEY: "fixture-key" }, JSON.stringify({ last_assistant_message: "完成修复" }), sender));
   assert.equal(f.requests().length, 3);

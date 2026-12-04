@@ -130,7 +130,7 @@ test("Feishu installs interactively, delivers text and reports a rejected keywor
     assert.equal(request.url, url);
     assert.equal(request.body.msg_type, "text");
     if (agent === "Codex") {
-      assert.match(request.body.content.text, /^模拟任务摘要\ndesktop · (?:[01]\d|2[0-3]):[0-5]\d$/);
+      assert.match(request.body.content.text, /^模拟任务摘要\ndesktop · \d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d$/);
     } else {
       assert.ok(request.body.content.text.startsWith("[Agent-Bell] [desktop · Pi]\n模拟任务摘要"));
     }
@@ -330,7 +330,7 @@ test("sender falls back without model credentials, and supports Codex env_key su
   const sender = path.join(f.codex, "send-agent-bell.mjs");
   succeeds(f.run([], { AGENT_BELL_SYNC: "1" }, JSON.stringify({ last_assistant_message: "**完成修复**\n详情" }), sender));
   assert.equal(f.requests().length, 1);
-  assert.match(f.requests()[0].body.content.text, /^完成修复\n.+ · \d{2}:\d{2}$/);
+  assert.match(f.requests()[0].body.content.text, /^完成修复\n.+ · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
   f.write(path.join(f.codex, "config.toml"), 'model = "fixture-model"\nmodel_provider = "fixture"\n[model_providers.fixture]\nbase_url = "https://summary.invalid/v1"\nenv_key = "BELL_TEST_PROVIDER_KEY"\n');
   succeeds(f.run([], { AGENT_BELL_SYNC: "1", BELL_TEST_PROVIDER_KEY: "fixture-key" }, JSON.stringify({ last_assistant_message: "完成修复" }), sender));
   assert.equal(f.requests().length, 3);

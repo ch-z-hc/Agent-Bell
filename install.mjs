@@ -50,14 +50,13 @@ async function main() {
     else throw new Error(`未知参数或缺少参数值：${arg}；用 --help 查看用法`);
   }
   if (options["--help"]) {
-    console.log("node install.mjs [--agent codex|pi|both] [--config file] [--host label] [--proxy url] [--node path] [--dry-run] [--test] [--non-interactive]");
+    console.log("node install.mjs [--config file] [--host label] [--proxy url] [--node path] [--dry-run] [--test] [--non-interactive]");
     console.log("凭据可交互输入或从 --config 读取。也可设置 FEISHU_WEBHOOK。--test 会发送真实通知。");
     return;
   }
   const dry = Boolean(options["--dry-run"]);
   if (dry && options["--test"]) throw new Error("--dry-run 不能与 --test 同时使用");
-  const detected = [fs.existsSync(CODEX_DIR) && "codex", fs.existsSync(PI_DIR) && "pi"].filter(Boolean);
-  let agent = options["--agent"] || (detected.length === 2 ? "both" : detected[0]);
+  const agent = options["--agent"] ?? "codex";
   const interactive = !dry && !options["--non-interactive"] && process.stdin.isTTY && process.stdout.isTTY;
   let rl;
   let muted = false;
@@ -69,8 +68,7 @@ async function main() {
   let targets;
   let configs;
   try {
-    if (rl && !options["--agent"]) agent = (await rl.question(`安装到 codex / pi / both [${agent || "both"}]：`)).trim().toLowerCase() || agent || "both";
-    if (!["codex", "pi", "both"].includes(agent)) throw new Error("请指定 --agent codex、pi 或 both");
+    if (!["codex", "pi", "both"].includes(agent)) throw new Error("无效的 --agent 参数；默认安装到 Codex");
     targets = agent === "both" ? ["codex", "pi"] : [agent];
     const dirs = { codex: CODEX_DIR, pi: PI_DIR };
     const sourcePath = options["--config"] ? path.resolve(options["--config"]) : path.join(HERE, "agent-bell.json");

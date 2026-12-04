@@ -285,17 +285,20 @@ test("bad configs and unknown options fail without deployment or credential disc
 });
 
 test("interactive setup hides the webhook and needs no repository JSON", () => {
-  const f = fixture("interactive", ["both", webhook, "desktop", "n"]);
+  const f = fixture("interactive", [webhook, "desktop", "n"]);
+  fs.mkdirSync(f.pi, { recursive: true });
   const result = f.run();
   succeeds(result);
+  assert.deepEqual(fs.readdirSync(f.pi), []);
+  assert.doesNotMatch(result.stdout, /\bpi\b|\bboth\b/i);
   assert.ok(!(result.stdout + result.stderr).includes(webhook));
   assert.equal(JSON.parse(fs.readFileSync(path.join(f.codex, "agent-bell.json"))).feishu_webhook, webhook);
   assert.equal(f.requests().length, 0);
 });
 
 test("interactive test consent sends the selected agent notification", () => {
-  const f = fixture("interactive test", ["pi", webhook, "desktop", "y"]);
-  succeeds(f.run());
+  const f = fixture("interactive test", [webhook, "desktop", "y"]);
+  succeeds(f.run(["--agent", "pi"]));
   assert.equal(f.requests().length, 1);
   assert.match(f.requests()[0].body.content.text, /Pi/);
 });

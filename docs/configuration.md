@@ -13,8 +13,8 @@
 把占位值换成群机器人的地址，然后运行：
 
 ```sh
-node install.mjs --agent both --config agent-bell.json --non-interactive --dry-run
-node install.mjs --agent both --config agent-bell.json --non-interactive
+node install.mjs --config agent-bell.json --non-interactive --dry-run
+node install.mjs --config agent-bell.json --non-interactive
 ```
 
 第一条只预览，第二条执行安装。非交互模式下不询问测试推送；需要测试时另加 `--test`。
@@ -22,7 +22,7 @@ node install.mjs --agent both --config agent-bell.json --non-interactive
 也可以由运行环境提供 `FEISHU_WEBHOOK`，无需创建凭据文件或把 Webhook 写进命令行参数：
 
 ```sh
-node install.mjs --agent pi --non-interactive
+node install.mjs --non-interactive
 ```
 
 这条命令要求环境中已有 `FEISHU_WEBHOOK`，或者已有可用的本地配置。
@@ -35,14 +35,13 @@ Webhook 的取值顺序是：本次交互输入 → `FEISHU_WEBHOOK` → `--conf
 
 | 参数 | 作用 |
 | --- | --- |
-| `--agent codex\|pi\|both` | 选择目标；未指定时按现有目录检测，交互模式可重新选择 |
 | `--host <名称>` | 通知中显示的机器名，默认使用已有值或系统主机名 |
 | `--config <文件>` | 读取本地 JSON 配置文件 |
 | `--proxy <URL>` | 摘要请求使用的代理，不为通知推送请求设置代理 |
 | `--node <路径>` | Node 可执行文件的绝对路径，默认沿用已有值或当前解释器 |
 | `--non-interactive` | 不询问输入，缺少有效的飞书 Webhook 时退出 |
 | `--dry-run` | 只显示将修改的文件，不写文件、不发消息 |
-| `--test` | 安装后为每个选定 agent 发送一条真实测试通知 |
+| `--test` | 安装后发送一条真实测试通知 |
 | `--help` | 显示用法 |
 
 `--dry-run` 和 `--test` 不能同时使用。
@@ -51,19 +50,17 @@ Webhook 的取值顺序是：本次交互输入 → `FEISHU_WEBHOOK` → `--conf
 
 ## 部署位置
 
-| 文件 | Codex | Pi |
-| --- | --- | --- |
-| 运行时配置 | `~/.codex/agent-bell.json` | `~/.pi/agent/agent-bell.json` |
-| 发送脚本 | `~/.codex/send-agent-bell.mjs` | `~/.pi/agent/send-agent-bell.mjs` |
-| 接入入口 | `~/.codex/hooks.json` 中的 `Stop` | `~/.pi/agent/extensions/agent-bell.ts` |
+| 文件 | 默认位置 |
+| --- | --- |
+| 运行时配置 | `~/.codex/agent-bell.json` |
+| 发送脚本 | `~/.codex/send-agent-bell.mjs` |
+| 接入入口 | `~/.codex/hooks.json` 中的 `Stop` |
 
-自定义目录使用 agent 的原生环境变量：Codex 的 `CODEX_HOME`、Pi 的 `PI_CODING_AGENT_DIR`。建议使用绝对路径，并在安装和运行 agent 时使用相同的设置。
+使用自定义目录时，将 `CODEX_HOME` 设为绝对路径，并在安装和运行 Codex 时使用同一个值。
 
 升级时，安装器会迁移已有的飞书地址和机器设置，并从安装目录移除旧配置。已注册旧版 Codex 命令的设备会保留一个同名转发脚本，使现有 hook 继续有效。
 
-两边的发送脚本内容相同，但各自读取旁边的配置。配置会记录 Node 路径，Pi 扩展和新建的 Codex hook 使用这份解释器。旧 Codex hook 保留原命令；显式传入 `--node` 才会更新它，之后可能需要重新审阅 hook。
-
-旧版 Pi 与 Codex 共用配置。首次安装独立 Pi 配置时，`--agent both` 会以已有 Codex 配置作为底稿；只安装 Pi 且没有提供新的凭据来源时，也会尝试沿用旧 Codex 配置。
+新注册的 hook 使用配置中的 Node 路径。显式传入 `--node` 会更新已有命令，之后可能需要在 Codex 中重新审阅 hook。
 
 ## 摘要
 
@@ -73,13 +70,12 @@ Webhook 的取值顺序是：本次交互输入 → `FEISHU_WEBHOOK` → `--conf
 
 脚本按以下顺序尝试 OpenAI 兼容的 `/chat/completions` 端点：
 
-1. Pi 扩展提供的当前模型、端点和可用凭据。
-2. 能从 Codex `config.toml` 解析到的 provider 配置，包括 `env_key` 指定的环境变量。
-3. 运行时配置中的 `summary`。
+1. 能从 Codex `config.toml` 解析到的 provider 配置，包括 `env_key` 指定的环境变量。
+2. 运行时配置中的 `summary`。
 
 自动读取不是通用的认证适配器。ChatGPT 登录、其他 API 协议或无法解析的 provider 配置，可能无法用来生成摘要。
 
-如需指定备用端点，在对应 agent 的运行时 `agent-bell.json` 中添加：
+如需指定备用端点，在 Codex 的运行时 `agent-bell.json` 中添加：
 
 ```json
 {
@@ -93,7 +89,7 @@ Webhook 的取值顺序是：本次交互输入 → `FEISHU_WEBHOOK` → `--conf
 }
 ```
 
-这是备用端点，优先级低于自动取得的端点；不修改 agent 本身使用的模型。不要把含真实 key 的配置提交到仓库。
+这是备用端点，优先级低于自动取得的端点；不修改 Codex 本身使用的模型。不要把含真实 key 的配置提交到仓库。
 
 配置 `proxy` 后，每个摘要端点先尝试直连；仅在失败或没有有效摘要时，再尝试代理。直连成功不会额外调用一次模型。代理请求需要支持 `NODE_USE_ENV_PROXY` 的 Node。通知在后台处理，摘要请求超时可能使消息晚一些到达。
 

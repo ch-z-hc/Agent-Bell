@@ -14,6 +14,8 @@ const MAX_MESSAGE_LENGTH = 2000;
 const MAX_CONTEXT_CHARS = 1500;
 const PUSH_TIMEOUT = 15_000;
 const SUMMARY_TIMEOUT = 25_000;
+// The CLI also has to start a local session before the model request.
+const CODEX_EXEC_TIMEOUT = 150_000;
 const SUMMARY_MARKER = "AGENT_BELL_RECAP:";
 const TRANSCRIPT_TAIL_BYTES = 262_144;
 const SUMMARY_PROMPT =
@@ -404,7 +406,7 @@ function codexExecCall(context, config = {}, proxyUrl = "") {
         stdio: ["pipe", "ignore", "ignore"],
         windowsHide: true,
       });
-      const kill = setTimeout(() => child.kill(), SUMMARY_TIMEOUT);
+      const kill = setTimeout(() => child.kill(), CODEX_EXEC_TIMEOUT);
       child.on("error", () => { clearTimeout(kill); removeCodexJob(dir, outFile); resolve(""); });
       child.on("close", () => {
         clearTimeout(kill);

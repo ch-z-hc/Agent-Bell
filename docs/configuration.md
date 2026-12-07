@@ -35,6 +35,7 @@ Webhook 的取值顺序是：本次交互输入 → `FEISHU_WEBHOOK` → `--conf
 
 | 参数 | 作用 |
 | --- | --- |
+| `--agent <目标>` | 部署目标：`codex`（默认）、`antigravity`、`pi`、`both`（Codex + Pi）或 `all` |
 | `--host <名称>` | 通知中显示的机器名，默认使用已有值或系统主机名 |
 | `--config <文件>` | 读取本地 JSON 配置文件 |
 | `--proxy <URL>` | 摘要请求使用的代理，不为通知推送请求设置代理 |
@@ -52,11 +53,11 @@ Webhook 的取值顺序是：本次交互输入 → `FEISHU_WEBHOOK` → `--conf
 
 | 文件 | 默认位置 |
 | --- | --- |
-| 运行时配置 | `~/.codex/agent-bell.json` |
-| 发送脚本 | `~/.codex/send-agent-bell.mjs` |
-| 接入入口 | `~/.codex/hooks.json` 中的 `Stop` |
+| Codex 运行时配置与脚本 | `~/.codex/agent-bell.json`、`~/.codex/send-agent-bell.mjs` |
+| Codex 接入入口 | `~/.codex/hooks.json` 中的 `Stop` |
+| Antigravity 插件目录 | `~/.gemini/config/plugins/agent-bell/`（含 `plugin.json`、`hooks.json`、`agent-bell.json`、`send-agent-bell.mjs`） |
 
-使用自定义目录时，将 `CODEX_HOME` 设为绝对路径，并在安装和运行 Codex 时使用同一个值。
+使用自定义目录时，可将 `CODEX_HOME` 或 `ANTIGRAVITY_BELL_DIR` 设为绝对路径，并在安装和运行时保持一致。
 
 升级时，安装器会迁移已有的飞书地址和机器设置，并从安装目录移除旧配置。已注册旧版 Codex 命令的设备会保留一个同名转发脚本，使现有 hook 继续有效。
 
@@ -66,14 +67,13 @@ Webhook 的取值顺序是：本次交互输入 → `FEISHU_WEBHOOK` → `--conf
 
 没有可用的模型端点时，通知使用最后回复的首行。生成模型摘要不是发送通知的前提。
 
-没有有效回复或显式标题时，不发送完成通知。Codex 只含 `suggestions` 数组的 JSON 结果属于后台建议，也不推送；普通 JSON 回复不受影响。
+没有有效回复或显式标题时，不发送完成通知。Codex 只含 `suggestions` 数组的 JSON 结果属于后台建议，也不推送；Antigravity 未正常结束或后台任务尚未完全空闲（`fullyIdle: false`）的中间轮次同样不推送；普通 JSON 回复不受影响。
 
-脚本按以下顺序尝试 OpenAI 兼容的 `/chat/completions` 端点：
+脚本按以下顺序生成一句话摘要：
 
-1. 能从 Codex `config.toml` 解析到的 provider 配置，包括 `env_key` 指定的环境变量。
-2. 运行时配置中的 `summary`。
-
-自动读取不是通用的认证适配器。ChatGPT 登录、其他 API 协议或无法解析的 provider 配置，可能无法用来生成摘要。
+1. 能从 Codex `config.toml` 解析到的 OpenAI 兼容 `/chat/completions` provider 配置，包括 `env_key` 指定的环境变量。
+2. 运行时配置中的 `summary`（OpenAI 兼容 `/chat/completions`）。
+3. 本机已配置的 `codex exec`（当 `~/.codex` 下存在 `auth.json` 或非 `/chat/completions` 的 `config.toml` 时，以只读、无会话落盘、低推理档位调用 Codex CLI 自身模型，可直接复用 ChatGPT 登录态）。
 
 如需指定备用端点，在 Codex 的运行时 `agent-bell.json` 中添加：
 

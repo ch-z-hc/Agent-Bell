@@ -4,7 +4,7 @@
 
 ## 安装
 
-需要 Node.js 18+，以及支持 `Stop` hook 的 Codex。
+需要 Node.js 18+，以及支持 `Stop` hook 的 Codex 或 Antigravity。
 
 下载项目：
 
@@ -22,6 +22,12 @@ node install.mjs
 按提示粘贴飞书 Webhook 并填写机器名。凭据输入时不回显，回车可沿用已有值。安装结束时可选择发送测试通知，默认不发送。
 
 安装后，在 Codex 中打开 `/hooks`，审阅、信任并启用通知 hook。见 [Codex 的 hook 信任检查](https://learn.chatgpt.com/docs/hooks)。
+
+如需同时或单独安装到 Antigravity（共用同一飞书配置）：
+
+```sh
+node install.mjs --agent antigravity --non-interactive
+```
 
 ## 验证通知
 
@@ -70,7 +76,7 @@ node install.mjs
 
 ### 摘要只是最后回复的第一行
 
-没有取得可用的摘要模型时会这样。摘要只支持 OpenAI 兼容的 `/chat/completions` 接口，不能保证复用 ChatGPT 登录或其他 API 协议；不影响通知发送。配置方式见 [摘要说明](configuration.md#摘要)。
+没有取得可用的摘要模型时会这样。脚本会依次尝试 OpenAI 兼容的 `/chat/completions` 接口、配置中的 `summary` 端点，以及本机已登录的 `codex exec`；若均不可用则回退为首行，不影响通知发送。配置方式见 [摘要说明](configuration.md#摘要)。
 
 ## 数据与凭据
 

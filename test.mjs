@@ -20,6 +20,7 @@ function fixture(name, interactiveAnswers) {
   const home = path.join(root, "home");
   const codex = path.join(home, ".codex");
   const pi = path.join(home, ".pi", "agent");
+  const antigravity = path.join(home, ".gemini", "config", "plugins", "agent-bell");
   fs.mkdirSync(repo, { recursive: true });
   fs.mkdirSync(path.join(home, "tmp"), { recursive: true });
   for (const file of ["install.mjs", "send-agent-bell.mjs", "agent-bell.ts"]) fs.copyFileSync(path.join(HERE, file), path.join(repo, file));
@@ -70,7 +71,7 @@ globalThis.fetch = async (url, options) => {
 };
 `);
   const env = { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` };
-  for (const key of ["CODEX_HOME", "PI_CODING_AGENT_DIR", "FEISHU_WEBHOOK", "WXPUSHER_SYNC", "WXPUSHER_AGENT", "CODEX_STOP_WXPUSHER_DRY_RUN", "AGENT_BELL_SYNC", "AGENT_BELL_SUMMARIZE_ONLY", "AGENT_BELL_DRY_RUN", "AGENT_BELL_AGENT"]) delete env[key];
+  for (const key of ["CODEX_HOME", "PI_CODING_AGENT_DIR", "ANTIGRAVITY_BELL_DIR", "CODEX_CLI_PATH", "FEISHU_WEBHOOK", "WXPUSHER_SYNC", "WXPUSHER_AGENT", "CODEX_STOP_WXPUSHER_DRY_RUN", "AGENT_BELL_SYNC", "AGENT_BELL_SUMMARIZE_ONLY", "AGENT_BELL_DRY_RUN", "AGENT_BELL_AGENT"]) delete env[key];
   function run(args = [], extraEnv = {}, input = "", script = path.join(repo, "install.mjs")) {
     return spawnSync(process.execPath, [script, ...args], { env: { ...env, ...extraEnv }, input, encoding: "utf8", timeout: 10_000, windowsHide: true });
   }
@@ -80,7 +81,7 @@ globalThis.fetch = async (url, options) => {
   }
   function requests() { return fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []; }
   function jobModes() { const file = path.join(root, "job-modes.jsonl"); return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n").map(JSON.parse) : []; }
-  return { repo, home, codex, pi, env, run, write, requests, jobModes };
+  return { repo, home, codex, pi, antigravity, env, run, write, requests, jobModes };
 }
 
 const webhook = "https://open.feishu.cn/open-apis/bot/v2/hook/offline-fixture";
@@ -113,7 +114,7 @@ test("Pi-only setup and explicit test do not require Codex or a model call", () 
   succeeds(f.run(["--agent", "pi", "--test", "--non-interactive"], credentials));
   assert.equal(fs.existsSync(f.codex), false);
   assert.equal(f.requests().length, 1);
-  assert.match(f.requests()[0].body.content.text, /Pi.*\nAgent-Bell 测试通知/s);
+  assert.match(f.requests()[0].body.content.text, /^通知测试\n.+ · Pi · \d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d$/);
 });
 
 test("Feishu installs interactively, delivers text and reports a rejected keyword", () => {
@@ -132,7 +133,7 @@ test("Feishu installs interactively, delivers text and reports a rejected keywor
     if (agent === "Codex") {
       assert.match(request.body.content.text, /^模拟任务摘要\ndesktop · \d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d$/);
     } else {
-      assert.ok(request.body.content.text.startsWith("[Agent-Bell] [desktop · Pi]\n模拟任务摘要"));
+      assert.match(request.body.content.text, /^模拟任务摘要\ndesktop · Pi · \d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d$/);
     }
     const failure = f.run(["--test"], {BELL_TEST_REJECT: "1"}, "", sender);
     assert.equal(failure.status, 1);
@@ -401,7 +402,7 @@ test("detached worker consumes its payload and sends without blocking the hook",
   assert.deepEqual(JSON.parse(result.stdout), {});
   for (let i = 0; i < 50 && f.requests().length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(f.requests().length, 1);
-  assert.match(f.requests()[0].body.content.text, /Pi.*后台通知/s);
+  assert.match(f.requests()[0].body.content.text, /^后台通知\n.+ · Pi · \d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d$/);
   assert.equal(fs.readdirSync(path.join(f.home, "tmp")).length, 0);
 });
 
@@ -478,4 +479,63 @@ test("detached worker spawn failure cleans its private payload without failing t
   if (process.platform !== "win32") assert.deepEqual(f.jobModes(), [{fileMode: 0o600, dirMode: 0o700}]);
   assert.deepEqual(fs.readdirSync(path.join(f.home, "tmp")), []);
   assert.equal(f.requests().length, 0);
+});
+
+test("Antigravity installs as a plugin, executes its Stop hook via platform shell, and filters non-idle turns", () => {
+  const f = fixture("antigravity 'quoted' path");
+  succeeds(f.run(["--agent", "all", "--host", "laptop", "--non-interactive"], credentials));
+  assert.ok(fs.existsSync(path.join(f.antigravity, "plugin.json")));
+  const command = JSON.parse(fs.readFileSync(path.join(f.antigravity, "hooks.json"), "utf8"))["agent-bell"].Stop[0].command;
+  const transcript = path.join(f.home, "transcript.jsonl");
+  f.write(transcript, [
+    JSON.stringify({ type: "USER_INPUT", content: "<USER_REQUEST>\n整理通知格式\n</USER_REQUEST>\n<ADDITIONAL_METADATA>meta</ADDITIONAL_METADATA>" }),
+    JSON.stringify({ type: "PLANNER_RESPONSE", content: "**已统一通知为两行格式**\n补充说明" }),
+  ].join("\n") + "\n");
+  for (const skipped of [
+    { terminationReason: "USER_CANCELED", fullyIdle: true, transcriptPath: transcript },
+    { terminationReason: "NO_TOOL_CALL", continuationActive: true, fullyIdle: true, transcriptPath: transcript },
+    { terminationReason: "NO_TOOL_CALL", continuationActive: false, fullyIdle: false, transcriptPath: transcript },
+  ]) {
+    const res = spawnSync(command, { cwd: f.antigravity, shell: true, env: { ...f.env, AGENT_BELL_SYNC: "1" }, input: JSON.stringify(skipped), encoding: "utf8", timeout: 10_000, windowsHide: true });
+    succeeds(res);
+    assert.deepEqual(JSON.parse(res.stdout), {});
+    assert.equal(f.requests().length, 0);
+  }
+  const donePayload = JSON.stringify({ terminationReason: "NO_TOOL_CALL", continuationActive: false, fullyIdle: true, transcriptPath: transcript });
+  const ok = spawnSync(command, { cwd: f.antigravity, shell: true, env: { ...f.env, AGENT_BELL_SYNC: "1" }, input: donePayload, encoding: "utf8", timeout: 10_000, windowsHide: true });
+  succeeds(ok);
+  assert.deepEqual(JSON.parse(ok.stdout), {});
+  assert.equal(f.requests().length, 1);
+  assert.match(f.requests()[0].body.content.text, /^已统一通知为两行格式\nlaptop · Antigravity · \d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d$/);
+  if (process.platform === "win32") {
+    const cmdVerbatim = spawnSync("cmd.exe", ["/c", command], { cwd: f.antigravity, windowsVerbatimArguments: true, env: { ...f.env, AGENT_BELL_SYNC: "1" }, input: donePayload, encoding: "utf8", timeout: 10_000, windowsHide: true });
+    succeeds(cmdVerbatim);
+    assert.equal(f.requests().length, 2);
+  }
+});
+
+test("Codex CLI fallback summarizes when auth.json is present without an HTTP provider", () => {
+  const f = fixture("codex cli summary");
+  succeeds(f.run(["--agent", "antigravity", "--host", "laptop", "--non-interactive"], credentials));
+  f.write(path.join(f.codex, "auth.json"), { auth_mode: "chatgpt" });
+  const mockCodex = path.join(f.home, "mock-codex.mjs");
+  f.write(mockCodex, `
+import fs from "node:fs";
+const args = process.argv.slice(2);
+const outIdx = args.indexOf("-o");
+let stdin = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", c => { stdin += c; });
+process.stdin.on("end", () => {
+  if (process.env.AGENT_BELL_DRY_RUN === "1" && args.includes("exec") && args.includes("--ephemeral") && outIdx !== -1 && stdin.includes("原始回复详情")) {
+    fs.writeFileSync(args[outIdx + 1], "**复用 Codex 模型生成摘要**\\n多余行");
+  }
+});
+`);
+  const sender = path.join(f.antigravity, "send-agent-bell.mjs");
+  const res = f.run(["--agent", "Antigravity"], { AGENT_BELL_SYNC: "1", CODEX_CLI_PATH: mockCodex }, JSON.stringify({ last_user_message: "测试摘要", last_assistant_message: "原始回复详情" }), sender);
+  succeeds(res);
+  assert.equal(f.requests().length, 1);
+  assert.match(f.requests()[0].body.content.text, /^复用 Codex 模型生成摘要\nlaptop · Antigravity · \d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d$/);
+  assert.deepEqual(fs.readdirSync(path.join(f.home, "tmp")), []);
 });

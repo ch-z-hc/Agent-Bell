@@ -1,4 +1,4 @@
-// Agent-Bell stop notification for Codex (Stop hook) and Pi (agent_settled extension).
+// Agent-Bell stop notification for Codex (Stop hook), Antigravity (Stop hook), and Pi (agent_settled extension).
 // Deployed by install.mjs; edit the source copy in the Agent-Bell repository.
 import fs from "node:fs";
 import os from "node:os";
@@ -80,11 +80,14 @@ function shouldNotify(input, agent) {
   return [input?.title, input?.task_title, input?.taskTitle, answer].some((text) => firstLine(text));
 }
 
-// Codex gives us transcript_path; the user's own request is the part the final
-// answer often leaves out, so pull the last user message out of the rollout.
-function lastUserMessage(transcriptPath) {
-  if (!transcriptPath) return "";
-  let text = "";
+function cleanUserRequest(text) {
+  if (typeof text !== "string" || !text.trim()) return "";
+  const m = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(text);
+  return (m ? m[1] : text.replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/g, "")).trim();
+}
+
+function readTranscriptTail(transcriptPath) {
+  if (!transcriptPath) return [];
   try {
     const fd = fs.openSync(transcriptPath, "r");
     const size = fs.fstatSync(fd).size;
@@ -92,21 +95,55 @@ function lastUserMessage(transcriptPath) {
     const buffer = Buffer.alloc(length);
     fs.readSync(fd, buffer, 0, length, size - length);
     fs.closeSync(fd);
-    for (const line of buffer.toString("utf8").split(/\r?\n/).reverse()) {
-      if (!line.trim()) continue;
-      let entry;
-      try { entry = JSON.parse(line); } catch { continue; }
-      const payload = entry.payload ?? entry;
-      if (payload?.type !== "message" || payload?.role !== "user") continue;
-      const userText = (payload.content ?? [])
-        .filter((block) => block?.type === "input_text" && typeof block.text === "string")
-        .map((block) => block.text)
-        .join(" ")
-        .trim();
-      if (userText) { text = userText; break; }
-    }
+    return buffer.toString("utf8").split(/\r?\n/).reverse();
   } catch {
-    return "";
+    return [];
+  }
+}
+
+// Antigravity Stop hooks pass camelCase lifecycle metadata and a JSONL transcript.
+// Ignore canceled/errored turns, forced continuations, and turns still waiting on background tasks.
+function normalizeInput(input) {
+  if (!input || typeof input !== "object" || typeof input.terminationReason !== "string") return input;
+  if (input.terminationReason !== "NO_TOOL_CALL" || input.continuationActive || input.fullyIdle === false) return {};
+  if (typeof input.last_assistant_message === "string" && input.last_assistant_message.trim()) return input;
+  let answer = "";
+  let request = "";
+  for (const line of readTranscriptTail(input.transcriptPath)) {
+    if (!line.trim()) continue;
+    let entry;
+    try { entry = JSON.parse(line); } catch { continue; }
+    if (!answer && entry?.type === "PLANNER_RESPONSE" && typeof entry.content === "string" && entry.content.trim()) {
+      answer = entry.content.trim();
+    }
+    if (!request && entry?.type === "USER_INPUT" && typeof entry.content === "string") {
+      request = cleanUserRequest(entry.content);
+    }
+    if (answer && request) break;
+  }
+  return {
+    ...input,
+    last_assistant_message: answer,
+    last_user_message: request || cleanUserRequest(input.lastUserInput),
+  };
+}
+
+// Codex gives us transcript_path; the user's own request is the part the final
+// answer often leaves out, so pull the last user message out of the rollout.
+function lastUserMessage(transcriptPath) {
+  let text = "";
+  for (const line of readTranscriptTail(transcriptPath)) {
+    if (!line.trim()) continue;
+    let entry;
+    try { entry = JSON.parse(line); } catch { continue; }
+    const payload = entry.payload ?? entry;
+    if (payload?.type !== "message" || payload?.role !== "user") continue;
+    const userText = (payload.content ?? [])
+      .filter((block) => block?.type === "input_text" && typeof block.text === "string")
+      .map((block) => block.text)
+      .join(" ")
+      .trim();
+    if (userText) { text = userText; break; }
   }
   return text.slice(0, MAX_CONTEXT_CHARS);
 }
@@ -201,7 +238,7 @@ async function summarize(config, input) {
     const text = await tryRoutes(target, context, proxy, config);
     if (text) return text;
   }
-  return "";
+  return tryCodexRoutes(context, proxy, config);
 }
 
 async function tryRoutes(target, context, proxy, config) {
@@ -294,28 +331,123 @@ async function summaryCall(target, context) {
   }
 }
 
-function messageOf(recap, host, agent) {
-  if (agent.toLowerCase() === "codex") {
-    const time = new Intl.DateTimeFormat("sv-SE", {
-      timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
-      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-    }).format(new Date());
-    return `${recap}\n${host} · ${time}`.slice(0, MAX_MESSAGE_LENGTH);
+function codexHomeDir() {
+  return path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"));
+}
+
+// When Codex uses ChatGPT sign-in or a Responses-only provider, config.toml has
+// no /chat/completions key; fall back to an ephemeral read-only `codex exec`.
+function canUseCodexCli() {
+  const home = codexHomeDir();
+  return fs.existsSync(path.join(home, "auth.json")) ||
+    (fs.existsSync(path.join(home, "config.toml")) && !codexEndpoint());
+}
+
+function resolveCodexLauncher(config = {}) {
+  const nodeBin = (typeof config.node === "string" && config.node.trim()) || process.execPath;
+  const explicit = (typeof config.codex === "string" && config.codex.trim()) || (process.env.CODEX_CLI_PATH || "").trim();
+  const wrap = (file) => {
+    if (/\.(m?js|cjs)$/i.test(file)) return { bin: nodeBin, prefix: [file] };
+    if (process.platform === "win32" && /\.(cmd|bat|ps1)$/i.test(file)) {
+      const js = path.join(path.dirname(file), "node_modules", "@openai", "codex", "bin", "codex.js");
+      if (fs.existsSync(js)) return { bin: nodeBin, prefix: [js] };
+    }
+    return { bin: file, prefix: [] };
+  };
+  if (explicit && fs.existsSync(explicit)) return wrap(explicit);
+  if (process.platform === "win32") {
+    const appData = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+    const npmJs = path.join(appData, "npm", "node_modules", "@openai", "codex", "bin", "codex.js");
+    if (fs.existsSync(npmJs)) return { bin: nodeBin, prefix: [npmJs] };
+    for (const dir of (process.env.PATH || "").split(path.delimiter).filter(Boolean)) {
+      const js = path.join(dir, "node_modules", "@openai", "codex", "bin", "codex.js");
+      if (fs.existsSync(js)) return { bin: nodeBin, prefix: [js] };
+      const exe = path.join(dir, "codex.exe");
+      if (fs.existsSync(exe)) return { bin: exe, prefix: [] };
+    }
+    return null;
   }
-  const time = new Intl.DateTimeFormat("zh-CN", {
+  return { bin: "codex", prefix: [] };
+}
+
+function removeCodexJob(dir, outFile) {
+  try { if (outFile) fs.unlinkSync(outFile); } catch { /* not written */ }
+  if (dir && path.basename(dir).startsWith("agent-bell-codex-")) {
+    try { fs.rmdirSync(dir); } catch { /* only remove our empty job directory */ }
+  }
+}
+
+function codexExecCall(context, config = {}, proxyUrl = "") {
+  const launcher = resolveCodexLauncher(config);
+  if (!launcher) return Promise.resolve("");
+  return new Promise((resolve) => {
+    let dir = "";
+    let outFile = "";
+    try {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-bell-codex-"));
+      outFile = path.join(dir, "last-message.txt");
+      const env = { ...process.env, CODEX_HOME: codexHomeDir(), AGENT_BELL_DRY_RUN: "1" };
+      if (proxyUrl) {
+        env.HTTP_PROXY = proxyUrl;
+        env.HTTPS_PROXY = proxyUrl;
+      }
+      const args = [
+        ...launcher.prefix,
+        "exec", "--ephemeral", "--skip-git-repo-check",
+        "-s", "read-only", "-C", dir,
+        "-c", "mcp_servers={}", "-c", "plugins={}", "-c", "notify=[]",
+        "-c", "features.memories=false", "-c", 'model_reasoning_effort="low"',
+        "-o", outFile, "-",
+      ];
+      const child = spawn(launcher.bin, args, {
+        env,
+        stdio: ["pipe", "ignore", "ignore"],
+        windowsHide: true,
+      });
+      const kill = setTimeout(() => child.kill(), SUMMARY_TIMEOUT);
+      child.on("error", () => { clearTimeout(kill); removeCodexJob(dir, outFile); resolve(""); });
+      child.on("close", () => {
+        clearTimeout(kill);
+        let text = "";
+        try { text = firstLine(fs.readFileSync(outFile, "utf8")); } catch { /* no output */ }
+        removeCodexJob(dir, outFile);
+        resolve(text);
+      });
+      child.stdin.on("error", () => {});
+      child.stdin.end(`${SUMMARY_PROMPT}\n\n${context}`);
+    } catch {
+      removeCodexJob(dir, outFile);
+      resolve("");
+    }
+  });
+}
+
+async function tryCodexRoutes(context, proxy, config) {
+  if (!canUseCodexCli()) return "";
+  const direct = await codexExecCall(context, config, "");
+  if (direct) return direct;
+  if (proxy && process.env.HTTPS_PROXY !== proxy && process.env.https_proxy !== proxy) {
+    return codexExecCall(context, config, proxy);
+  }
+  return "";
+}
+
+function messageOf(recap, host, agent) {
+  const time = new Intl.DateTimeFormat("sv-SE", {
     timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
-  }).format(new Date()).replace(/\//g, "-");
-  const content = `[${host} · ${agent}]\n${recap}\n任务已完成\n时间：${time}`;
-  return "[Agent-Bell] " + content.slice(0, MAX_MESSAGE_LENGTH);
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).format(new Date());
+  const source = agent && agent.toLowerCase() !== "codex" ? `${host} · ${agent}` : host;
+  return `${recap}\n${source} · ${time}`.slice(0, MAX_MESSAGE_LENGTH);
 }
 
 async function push(input, agent) {
-  if (!shouldNotify(input, agent)) return;
+  const normalized = normalizeInput(input);
+  if (!shouldNotify(normalized, agent)) return;
   const config = JSON.parse(fs.readFileSync(CONFIG, "utf8"));
   if (!config.feishu_webhook?.startsWith("https://open.feishu.cn/open-apis/bot/v2/hook/")) throw new Error("飞书 Webhook 无效");
   const host = hostOf(config);
-  const recap = (await summarize(config, input)) || fallbackRecap(input, agent);
+  const recap = (await summarize(config, normalized)) || fallbackRecap(normalized, agent);
   const text = messageOf(recap, host, agent);
   const response = await fetch(config.feishu_webhook, {
     redirect: "error",
@@ -331,7 +463,7 @@ async function push(input, agent) {
 async function main() {
   const agent = agentOf();
   if (process.argv.includes("--test")) {
-    await push({ title: agent.toLowerCase() === "codex" ? "通知测试" : "Agent-Bell 测试通知" }, agent);
+    await push({ title: "通知测试" }, agent);
     console.log(`[agent-bell] ${agent} 测试通知已发送`);
     return;
   }
@@ -357,7 +489,7 @@ async function main() {
   }
 
   const inputText = await readStdin();
-  const payload = inputText.trim() ? JSON.parse(inputText) : {};
+  const payload = normalizeInput(inputText.trim() ? JSON.parse(inputText) : {});
   if (!shouldNotify(payload, agent)) return;
   if ((process.env.AGENT_BELL_SYNC ?? process.env.WXPUSHER_SYNC) === "1") {
     await push(payload, agent);

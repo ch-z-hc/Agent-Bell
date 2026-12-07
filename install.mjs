@@ -11,6 +11,9 @@ import { spawnSync } from "node:child_process";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CODEX_DIR = path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"));
 const PI_DIR = path.resolve(process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent"));
+const ANTIGRAVITY_DIR = path.resolve(
+  process.env.ANTIGRAVITY_BELL_DIR || path.join(os.homedir(), ".gemini", "config", "plugins", "agent-bell"),
+);
 const SCRIPT_NAME = "send-agent-bell.mjs";
 const EXT_NAME = "agent-bell.ts";
 const OLD_CONFIG = "wxpusher.json";
@@ -50,7 +53,7 @@ async function main() {
     else throw new Error(`未知参数或缺少参数值：${arg}；用 --help 查看用法`);
   }
   if (options["--help"]) {
-    console.log("node install.mjs [--config file] [--host label] [--proxy url] [--node path] [--dry-run] [--test] [--non-interactive]");
+    console.log("node install.mjs [--agent codex|antigravity|pi|both|all] [--config file] [--host label] [--proxy url] [--node path] [--dry-run] [--test] [--non-interactive]");
     console.log("凭据可交互输入或从 --config 读取。也可设置 FEISHU_WEBHOOK。--test 会发送真实通知。");
     return;
   }
@@ -68,17 +71,26 @@ async function main() {
   let targets;
   let configs;
   try {
-    if (!["codex", "pi", "both"].includes(agent)) throw new Error("无效的 --agent 参数；默认安装到 Codex");
-    targets = agent === "both" ? ["codex", "pi"] : [agent];
-    const dirs = { codex: CODEX_DIR, pi: PI_DIR };
+    const targetMap = {
+      codex: ["codex"],
+      pi: ["pi"],
+      both: ["codex", "pi"],
+      antigravity: ["antigravity"],
+      all: ["codex", "pi", "antigravity"],
+    };
+    if (!targetMap[agent]) throw new Error("无效的 --agent 参数；可选 codex、antigravity、pi、both 或 all");
+    targets = targetMap[agent];
+    const dirs = { codex: CODEX_DIR, pi: PI_DIR, antigravity: ANTIGRAVITY_DIR };
     const sourcePath = options["--config"] ? path.resolve(options["--config"]) : path.join(HERE, "agent-bell.json");
     const source = readJson(sourcePath, null);
     if (options["--config"] && !source) throw new Error(`${sourcePath} 不存在`);
     if (options["--channel"] !== undefined && options["--channel"] !== "feishu") throw new Error("仅支持飞书通知");
     const existing = Object.fromEntries(targets.map((target) => [target, installedConfig(dirs[target])]));
-    if (targets.includes("pi") && !existing.pi) {
-      if (existing.codex) existing.pi = existing.codex;
-      else if (!source && !process.env.FEISHU_WEBHOOK) existing.pi = installedConfig(CODEX_DIR);
+    for (const follower of ["pi", "antigravity"]) {
+      if (targets.includes(follower) && !existing[follower]) {
+        if (existing.codex) existing[follower] = existing.codex;
+        else if (!source && !process.env.FEISHU_WEBHOOK) existing[follower] = installedConfig(CODEX_DIR);
+      }
     }
     let webhook = process.env.FEISHU_WEBHOOK;
     let host = options["--host"];
@@ -126,6 +138,26 @@ async function main() {
   const hooksPath = path.join(CODEX_DIR, "hooks.json");
   let hooksText;
   let keepOldEntry = false;
+  let agPluginText = "";
+  let agHooksText = "";
+  if (targets.includes("antigravity")) {
+    const agHooksPath = path.join(ANTIGRAVITY_DIR, "hooks.json");
+    const agHooks = readJson(agHooksPath);
+    const { config } = configs.find((item) => item.target === "antigravity");
+    // Antigravity runs plugin hooks with cwd = plugin root; keeping SCRIPT_NAME
+    // unquoted leaves at most one quoted path on Windows cmd /c.
+    const agCommand = `${quote(config.node || process.execPath)} ${SCRIPT_NAME} --agent Antigravity`;
+    agHooksText = JSON.stringify({
+      ...agHooks,
+      "agent-bell": { Stop: [{ type: "command", command: agCommand, timeout: 15 }] },
+    }, null, 2) + "\n";
+    agPluginText = JSON.stringify({
+      name: "agent-bell",
+      displayName: "Agent-Bell",
+      version: "1.0.0",
+      description: "Feishu notifications with a short task summary when a turn finishes.",
+    }, null, 2) + "\n";
+  }
   if (targets.includes("codex")) {
     const hooks = readJson(hooksPath);
     const groups = hooks.hooks?.Stop === undefined ? [] : hooks.hooks.Stop;
@@ -177,6 +209,10 @@ async function main() {
     write(path.join(dir, SCRIPT_NAME), sender);
     if (target === "codex" && keepOldEntry) write(path.join(dir, OLD_SCRIPT), 'import "./send-agent-bell.mjs";\n');
     if (target === "pi") write(path.join(dir, "extensions", EXT_NAME), extension);
+    if (target === "antigravity") {
+      write(path.join(dir, "plugin.json"), agPluginText, 0o644);
+      write(path.join(dir, "hooks.json"), agHooksText, 0o644);
+    }
   }
   if (hooksText) write(hooksPath, hooksText);
   else if (targets.includes("codex")) actions.push(`= ${hooksPath}（Stop hook 已注册）`);
@@ -189,6 +225,7 @@ async function main() {
   for (const line of actions) console.log(`  ${line}`);
   if (dry) return;
   if (targets.includes("codex")) console.log("[agent-bell] 在 Codex 中用 /hooks 审阅、信任并启用通知 hook；安装不会绕过信任检查。");
+  if (targets.includes("antigravity")) console.log("[agent-bell] Antigravity 插件已部署，下一轮对话自动生效。");
   if (targets.includes("pi")) console.log("[agent-bell] Pi 请 /reload 或重开会话以加载扩展（需支持 agent_settled）。");
   let test = Boolean(options["--test"]);
   if (interactive && !test) {
@@ -197,8 +234,9 @@ async function main() {
     finally { prompt.close(); }
   }
   if (test) {
+    const labels = { codex: "Codex", pi: "Pi", antigravity: "Antigravity" };
     for (const { target, dir, config } of configs) {
-      const result = spawnSync(config.node || process.execPath, [path.join(dir, SCRIPT_NAME), "--test", "--agent", target === "pi" ? "Pi" : "Codex"], { stdio: "inherit", windowsHide: true });
+      const result = spawnSync(config.node || process.execPath, [path.join(dir, SCRIPT_NAME), "--test", "--agent", labels[target]], { stdio: "inherit", windowsHide: true });
       if (result.error || result.status !== 0) throw new Error(`${target} 测试推送失败；配置已保留，可重试 --test`);
     }
   }

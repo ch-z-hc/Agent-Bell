@@ -92,12 +92,15 @@ function readTranscriptTail(transcriptPath) {
   if (!transcriptPath) return [];
   try {
     const fd = fs.openSync(transcriptPath, "r");
-    const size = fs.fstatSync(fd).size;
-    const length = Math.min(size, TRANSCRIPT_TAIL_BYTES);
-    const buffer = Buffer.alloc(length);
-    fs.readSync(fd, buffer, 0, length, size - length);
-    fs.closeSync(fd);
-    return buffer.toString("utf8").split(/\r?\n/).reverse();
+    try {
+      const size = fs.fstatSync(fd).size;
+      const length = Math.min(size, TRANSCRIPT_TAIL_BYTES);
+      const buffer = Buffer.alloc(length);
+      const bytes = fs.readSync(fd, buffer, 0, length, size - length);
+      return buffer.toString("utf8", 0, bytes).split(/\r?\n/).reverse();
+    } finally {
+      fs.closeSync(fd);
+    }
   } catch {
     return [];
   }
@@ -118,10 +121,11 @@ function normalizeInput(input) {
     if (!answer && entry?.type === "PLANNER_RESPONSE" && typeof entry.content === "string" && entry.content.trim()) {
       answer = entry.content.trim();
     }
-    if (!request && entry?.type === "USER_INPUT" && typeof entry.content === "string") {
+    // A missing answer (or a metadata-only request) must not cross into the previous turn.
+    if (entry?.type === "USER_INPUT") {
       request = cleanUserRequest(entry.content);
+      break;
     }
-    if (answer && request) break;
   }
   return {
     ...input,
@@ -133,21 +137,22 @@ function normalizeInput(input) {
 // Codex gives us transcript_path; the user's own request is the part the final
 // answer often leaves out, so pull the last user message out of the rollout.
 function lastUserMessage(transcriptPath) {
-  let text = "";
   for (const line of readTranscriptTail(transcriptPath)) {
     if (!line.trim()) continue;
     let entry;
     try { entry = JSON.parse(line); } catch { continue; }
-    const payload = entry.payload ?? entry;
+    const payload = entry?.payload ?? entry;
     if (payload?.type !== "message" || payload?.role !== "user") continue;
-    const userText = (payload.content ?? [])
+    // Image-only turns have no text. Do not reuse an older request in their place.
+    if (!Array.isArray(payload.content)) return "";
+    return payload.content
       .filter((block) => block?.type === "input_text" && typeof block.text === "string")
       .map((block) => block.text)
       .join(" ")
-      .trim();
-    if (userText) { text = userText; break; }
+      .trim()
+      .slice(0, MAX_CONTEXT_CHARS);
   }
-  return text.slice(0, MAX_CONTEXT_CHARS);
+  return "";
 }
 
 // Codex keeps its provider endpoint and key in ~/.codex/config.toml, so the
@@ -230,13 +235,16 @@ async function summarize(config, input) {
     ? input.last_assistant_message.trim().slice(0, MAX_CONTEXT_CHARS) : "";
   // Codex gives transcript_path, the Pi extension passes the user message directly.
   const fromInput = typeof input?.last_user_message === "string" ? input.last_user_message.trim() : "";
-  const request = (fromInput || lastUserMessage(input?.transcript_path || input?.transcriptPath))
-    .slice(0, MAX_CONTEXT_CHARS);
+  const transcript = input?.transcript_path || input?.transcriptPath;
+  if (!answer && !fromInput && !transcript) return "";
+  const targets = endpointCandidates(config, input);
+  if (!targets.length && !canUseCodexCli()) return "";
+  const request = (fromInput || lastUserMessage(transcript)).slice(0, MAX_CONTEXT_CHARS);
   if (!answer && !request) return "";
   const context = [request && `用户：${request}`, answer && `助手：${answer}`].join("\n");
   const proxy = (config.proxy || "").trim();
   // Prefer a successful direct request; only retry through the proxy on failure.
-  for (const target of endpointCandidates(config, input)) {
+  for (const target of targets) {
     const text = await tryRoutes(target, context, proxy, config);
     if (text) return text;
   }

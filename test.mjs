@@ -34,6 +34,11 @@ import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 os.homedir = () => ${JSON.stringify(home)};
 os.tmpdir = () => ${JSON.stringify(path.join(home, "tmp"))};
+const openFile = fs.openSync;
+fs.openSync = (file, ...args) => {
+  if (file === process.env.BELL_TEST_TRANSCRIPT) fs.writeFileSync(file + ".opened", "");
+  return openFile(file, ...args);
+};
 if (${Boolean(interactiveAnswers)}) {
   Object.defineProperty(process.stdin, "isTTY", { value: true });
   Object.defineProperty(process.stdout, "isTTY", { value: true });
@@ -106,6 +111,7 @@ test("both targets install independently and repeat without rewriting hooks", ()
   assert.equal(fs.statSync(hooksPath).mtimeMs, mtime);
   assert.equal(JSON.parse(bytes).hooks.Stop.length, 1);
   assert.match(second.stdout, /Stop hook 已注册/);
+  assert.match(second.stdout, /保留 .+send-agent-bell\.mjs/);
   assert.equal(f.requests().length, 0);
 });
 
@@ -167,7 +173,10 @@ test("Pi setup with explicit credentials ignores unrelated broken Codex config",
 
 test("dry run writes nothing, and dry run cannot send a test", () => {
   const f = fixture("dry");
-  succeeds(f.run(["--agent", "both", "--dry-run"], credentials));
+  const preview = f.run(["--agent", "both", "--dry-run"], credentials);
+  succeeds(preview);
+  assert.match(preview.stdout, /新增 .+hooks\.json/);
+  assert.doesNotMatch(preview.stdout, /offline-fixture/);
   assert.equal(fs.existsSync(f.codex), false);
   assert.equal(fs.existsSync(f.pi), false);
   assert.equal(f.run(["--agent", "both", "--dry-run", "--test"], credentials).status, 1);
@@ -342,6 +351,34 @@ test("sender falls back without model credentials, and supports Codex env_key su
   assert.match(f.requests()[2].body.content.text, /模拟任务摘要/);
 });
 
+test("Codex reads the transcript only for a configured summary and tolerates malformed records", () => {
+  const f = fixture("transcript reads");
+  succeeds(f.run(["--agent", "codex", "--non-interactive"], credentials));
+  const sender = path.join(f.codex, "send-agent-bell.mjs");
+  const file = path.join(f.home, "transcript.jsonl");
+  f.write(file, [
+    JSON.stringify({ type: "message", role: "user", content: [{ type: "input_text", text: "测试请求" }] }),
+    "null",
+    "incomplete",
+  ].join("\n"));
+  const env = { AGENT_BELL_SYNC: "1", BELL_TEST_TRANSCRIPT: file };
+  const input = { transcript_path: file, last_assistant_message: "测试回答" };
+  succeeds(f.run([], env, JSON.stringify(input), sender));
+  assert.equal(fs.existsSync(file + ".opened"), false);
+  assert.equal(f.requests().length, 1);
+  assert.match(f.requests()[0].body.content.text, /^测试回答\n/);
+  const model = { model: "demo", base_url: "https://summary.invalid/v1", api_key: "fixture" };
+  succeeds(f.run([], env, JSON.stringify({ ...input, ...model }), sender));
+  assert.equal(fs.existsSync(file + ".opened"), true);
+  assert.equal(f.requests().length, 3);
+  assert.match(f.requests()[1].body.messages[1].content, /测试请求/);
+  fs.appendFileSync(file, "\n" + JSON.stringify({
+    type: "message", role: "user", content: [{ type: "input_image" }],
+  }));
+  succeeds(f.run([], env, JSON.stringify({ ...input, ...model }), sender));
+  assert.doesNotMatch(f.requests()[3].body.messages[1].content, /测试请求/);
+});
+
 test("Codex suggestion results and empty completions never request summaries or push", () => {
   const f = fixture("ignored completions");
   succeeds(f.run(["--agent", "codex", "--non-interactive"], credentials));
@@ -435,8 +472,15 @@ assert.equal(sent[0].payload.last_assistant_message, "完成");
 assert.equal(sent[0].options.windowsHide, true);
 handlers.agent_start();
 await handlers.agent_settled({}, {});
-assert.equal(sent[1].payload.last_user_message, "");
-assert.equal(sent[1].payload.last_assistant_message, "");
+assert.equal(sent.length, 1);
+handlers.message_end({message: {role: "assistant", content: "上一轮回答"}});
+handlers.message_end({message: {role: "user", content: "新请求"}});
+await handlers.agent_settled({}, {});
+assert.equal(sent.length, 1);
+handlers.message_end({message: {role: "assistant", content: "新回答"}});
+await handlers.agent_settled({}, {});
+assert.equal(sent[1].payload.last_user_message, "新请求");
+assert.equal(sent[1].payload.last_assistant_message, "新回答");
 `;
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", code], { env: f.env, encoding: "utf8", timeout: 10_000, windowsHide: true });
   succeeds(result);
@@ -512,6 +556,37 @@ test("Antigravity installs as a plugin, executes its Stop hook via platform shel
     succeeds(cmdVerbatim);
     assert.equal(f.requests().length, 2);
   }
+});
+
+test("Antigravity never pairs a new request with the previous turn's answer", () => {
+  const f = fixture("turn boundaries");
+  succeeds(f.run(["--agent", "antigravity", "--non-interactive"], credentials));
+  const sender = path.join(f.antigravity, "send-agent-bell.mjs");
+  const transcriptPath = path.join(f.home, "turns.jsonl");
+  const payload = {
+    terminationReason: "NO_TOOL_CALL", fullyIdle: true, transcriptPath,
+    model: "fixture", base_url: "https://summary.invalid/v1", api_key: "fixture",
+  };
+  const stop = () => f.run(["--agent", "Antigravity"], { AGENT_BELL_SYNC: "1" }, JSON.stringify(payload), sender);
+  const turns = [
+    { type: "USER_INPUT", content: "旧请求" },
+    { type: "PLANNER_RESPONSE", content: "旧回答" },
+    { type: "USER_INPUT", content: "<USER_REQUEST>新请求</USER_REQUEST>" },
+  ];
+  f.write(transcriptPath, turns.map(JSON.stringify).join("\n"));
+  succeeds(stop());
+  assert.equal(f.requests().length, 0);
+  turns.push({ type: "PLANNER_RESPONSE", content: "新回答" });
+  f.write(transcriptPath, turns.map(JSON.stringify).join("\n"));
+  succeeds(stop());
+  assert.equal(f.requests().length, 2);
+  assert.equal(f.requests()[0].body.messages[1].content, "用户：新请求\n助手：新回答");
+  turns.push({ type: "USER_INPUT", content: "<ADDITIONAL_METADATA>meta</ADDITIONAL_METADATA>" },
+             { type: "PLANNER_RESPONSE", content: "仅有回答" });
+  f.write(transcriptPath, turns.map(JSON.stringify).join("\n"));
+  succeeds(stop());
+  assert.equal(f.requests().length, 4);
+  assert.doesNotMatch(f.requests()[2].body.messages[1].content, /请求/);
 });
 
 test("Codex CLI fallback summarizes when auth.json is present without an HTTP provider", () => {

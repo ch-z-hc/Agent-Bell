@@ -34,7 +34,10 @@ export default function (pi: ExtensionAPI) {
     if (message?.role === "user") {
       // Tool results and injected follow-ups also arrive as user messages; the
       // recap only wants what the human actually asked for.
-      if (!message.isMeta && !message.terminal) lastUser = textOf(message) || lastUser;
+      if (!message.isMeta && !message.terminal) {
+        lastUser = textOf(message);
+        lastAssistant = "";
+      }
     } else if (message?.role === "assistant") {
       const text = textOf(message);
       if (text) lastAssistant = text;
@@ -42,6 +45,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("agent_settled", async (_event, ctx) => {
+    if (!lastAssistant) return;
     const payload: Record<string, unknown> = {
       last_user_message: lastUser,
       last_assistant_message: lastAssistant,

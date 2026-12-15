@@ -192,16 +192,17 @@ async function main() {
   }
   const actions = [];
   function write(file, text, mode = 0o600) {
-    const changed = !fs.existsSync(file) || fs.readFileSync(file, "utf8") !== text;
-    actions.push(`${changed ? "*" : "="} ${file}`);
-    if (!changed || dry) return;
+    const exists = fs.existsSync(file);
+    const unchanged = exists && fs.readFileSync(file, "utf8") === text;
+    actions.push(`${unchanged ? "保留" : exists ? "更新" : "新增"} ${file}`);
+    if (unchanged || dry) return;
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, text, { mode });
     if (process.platform !== "win32") fs.chmodSync(file, mode);
   }
   function remove(file) {
     if (!fs.existsSync(file)) return;
-    actions.push(`- ${file}`);
+    actions.push(`删除 ${file}`);
     if (!dry) fs.unlinkSync(file);
   }
   for (const { target, dir, config } of configs) {
@@ -215,13 +216,13 @@ async function main() {
     }
   }
   if (hooksText) write(hooksPath, hooksText);
-  else if (targets.includes("codex")) actions.push(`= ${hooksPath}（Stop hook 已注册）`);
+  else if (targets.includes("codex")) actions.push(`保留 ${hooksPath}（Stop hook 已注册）`);
   for (const { target, dir } of configs) {
     remove(path.join(dir, OLD_CONFIG));
     if (target === "pi" || !keepOldEntry) remove(path.join(dir, OLD_SCRIPT));
     if (target === "pi") remove(path.join(dir, "extensions", OLD_EXTENSION));
   }
-  console.log(dry ? "[agent-bell] DRY-RUN：未写入任何文件" : "[agent-bell] 配置完成：");
+  console.log(dry ? "[agent-bell] DRY-RUN 预览，未修改文件" : "[agent-bell] 配置完成");
   for (const line of actions) console.log(`  ${line}`);
   if (dry) return;
   if (targets.includes("codex")) console.log("[agent-bell] 在 Codex 中用 /hooks 审阅、信任并启用通知 hook；安装不会绕过信任检查。");

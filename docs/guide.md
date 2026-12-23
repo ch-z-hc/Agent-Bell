@@ -23,11 +23,13 @@ node install.mjs
 
 安装后，在 Codex 中打开 `/hooks`，审阅、信任并启用通知 hook。见 [Codex 的 hook 信任检查](https://learn.chatgpt.com/docs/hooks)。
 
-如需同时或单独安装到 Antigravity（共用同一飞书配置）：
+如已安装 Codex，可再追加安装到 Antigravity（首次安装会复制 `~/.codex/agent-bell.json` 中的飞书配置到独立副本）：
 
 ```sh
 node install.mjs --agent antigravity --non-interactive
 ```
+
+单独首次安装到 Antigravity 时请去掉 `--non-interactive`，按提示输入飞书 Webhook 与机器名。
 
 ## 验证通知
 
@@ -41,9 +43,9 @@ node install.mjs --non-interactive --test
 
 ## 配置
 
-配置保存在 `~/.codex/agent-bell.json`，发送脚本也在同一目录。
+Codex 的配置和发送脚本保存在 `~/.codex/`，Antigravity 保存在 `~/.gemini/config/plugins/agent-bell/`，各自独立维护 `agent-bell.json` 与 `send-agent-bell.mjs`。
 
-机器名和摘要代理可以通过参数设置：
+机器名和摘要代理可以通过参数设置（默认更新 Codex；如需同步修改 Antigravity，另加 `--agent antigravity`）：
 
 ```sh
 node install.mjs --host desktop --proxy http://127.0.0.1:7897
@@ -62,7 +64,7 @@ git pull --ff-only
 node install.mjs
 ```
 
-安装器会更新部署副本，保留机器名等已有设置。通知命令没变时，不重写 `hooks.json`；已有 JSON 损坏时会报错，而不是覆盖它。
+安装器默认更新 Codex 部署副本，保留机器名等已有设置；如已安装 Antigravity，另运行 `node install.mjs --agent antigravity --non-interactive` 更新其插件副本。通知命令没变时，不重写 `hooks.json`；已有 JSON 损坏时会报错，而不是覆盖它。
 
 ## 常见问题
 
@@ -86,7 +88,7 @@ Webhook 地址是推送凭据，不要提交到仓库、贴进日志或截图。
 
 ## 开发
 
-修改仓库中的源文件，再运行安装器部署；不要直接修改 Codex 目录中的副本。
+修改仓库中的源文件，再运行安装器部署；不要直接修改已部署目录中的副本。
 
 ```sh
 node --check install.mjs
